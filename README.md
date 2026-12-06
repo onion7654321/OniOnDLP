@@ -2,7 +2,7 @@
 
 <img src="assets/logo.png" width="80" alt="OniOnDLP icon">
 
-A little desktop downloader for yt-dlp. I wanted a simple way to paste a bunch of links and download them without having to type commands every time.
+A free, open-source desktop downloader for yt-dlp, built for Windows, Linux and macOS. I wanted a simple way to paste a bunch of links and download them without having to type commands every time.
 
 Built with Python and Flet.
 
@@ -17,7 +17,15 @@ Built with Python and Flet.
 
 ## Download
 
-Get a build from the [Releases](https://github.com/onion7654321/OniOnDLP/releases) page once one is published. Windows x64 is the main target. Linux and macOS builds are experimental.
+Get a build from the [Releases](https://github.com/onion7654321/OniOnDLP/releases) page once one is published. The build workflow targets these platforms:
+
+| Platform | Packages |
+| --- | --- |
+| Windows x64 | Installer, portable ZIP |
+| Linux x64 | AppImage, DEB, tar.gz |
+| macOS Intel / Apple Silicon | DMG |
+
+Not all builds have been tested on real machines yet. Please report platform-specific issues.
 
 ## Run from source
 
@@ -32,7 +40,16 @@ If you want the Inter font, put your local `Font.zip` in the folder before runni
 
 You may also need yt-dlp, FFmpeg and Deno. Missing tools can be installed through the app or configured in Settings.
 
-For building and other platforms, see [BUILDING.md](BUILDING.md).
+On Linux and macOS, use Python 3.12 and run:
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python main.py
+```
+
+See [BUILDING.md](BUILDING.md) for system dependencies and packaging.
 
 ## Notes
 
@@ -40,8 +57,12 @@ This is still a work in progress. Some links or extractors might not work proper
 
 Use it only for media you have permission to download.
 
+## Contributing
+
+Bug reports and pull requests are welcome, especially fixes for Linux and macOS. Keep changes small if possible and mention which OS you tested on. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
-No source-code license has been chosen yet. Third-party libraries and assets have their own licenses.
+The original OniOnDLP source code is available under the [MIT License](LICENSE). Third-party libraries, tools and assets keep their own licenses, including Inter (SIL Open Font License).
 
 Thanks to the [yt-dlp](https://github.com/yt-dlp/yt-dlp), [Flet](https://github.com/flet-dev/flet) and [FFmpeg](https://ffmpeg.org/) projects.
