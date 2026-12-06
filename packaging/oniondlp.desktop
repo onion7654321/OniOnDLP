@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=OniOnDLP
+Exec=oniondlp
+Icon=oniondlp
+Categories=AudioVideo;Network;
+Terminal=false
