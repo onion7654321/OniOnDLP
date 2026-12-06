@@ -29,25 +29,27 @@ Not all builds have been tested on real machines yet. Please report platform-spe
 
 ## Run from source
 
-On Windows, install Python 3.12, then run these in the project folder:
+Install Python 3.12 and run these commands from the project folder.
+
+Windows (Command Prompt):
 
 ```cmd
-setup.bat
-run.bat
+py -3.12 -m venv .venv
+.venv\Scripts\activate
+python -m pip install -r requirements.txt
+python main.py
 ```
 
-If you want the Inter font, put your local `Font.zip` in the folder before running setup. Otherwise the app uses the default font if Inter is unavailable.
-
-You may also need yt-dlp, FFmpeg and Deno. Missing tools can be installed through the app or configured in Settings.
-
-On Linux and macOS, use Python 3.12 and run:
+Linux and macOS:
 
 ```sh
-python3 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python main.py
 ```
+
+Inter fonts are included in `assets/fonts/`. Missing yt-dlp, FFmpeg and Deno tools can be installed through the app or configured in Settings.
 
 See [BUILDING.md](BUILDING.md) for system dependencies and packaging.
 

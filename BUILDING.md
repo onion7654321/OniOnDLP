@@ -2,9 +2,13 @@
 
 ## Development
 
-Use Python 3.12 (supported: 3.11–3.13). On Windows run `setup.bat`, then `run.bat`. On other systems create a venv, activate it and install `.[build,dev]` using pip. Run `python main.py`.
+Use Python 3.12 (supported: 3.11–3.13). Create and activate a virtual environment as described in [README.md](README.md). Install the development and build dependencies:
 
-To use the supplied Inter font, copy your original `Font.zip` into the project and run `python scripts/import_fonts.py Font.zip`. The three font assets are optional at runtime. For a GitHub Actions build with Inter, include the three imported assets under `assets/fonts/` in your own repo together with the OFL notice before pushing. Otherwise CI builds will use the default font. No font binaries are included in this source ZIP.
+```sh
+python -m pip install -e ".[build,dev]"
+```
+
+Run the app with `python main.py`. Inter fonts are already included under `assets/fonts/`.
 
 ```sh
 python -m unittest discover -s tests -q
@@ -12,7 +16,7 @@ python -m unittest discover -s tests -q
 
 ## Package
 
-Windows x64 requires Inno Setup 6/7. Run `build.bat` or `python scripts/build.py --clean`. This deletes generated build/, dist/ and release/ folders, not application data or code. Without `--clean`, `--package-only` can package an existing onedir build. The installer and portable ZIP go to `release/`.
+Windows x64 requires Inno Setup 6/7. Run `python scripts/build.py --clean`. This deletes generated build/, dist/ and release/ folders, not application data or code. Without `--clean`, `--package-only` can package an existing onedir build. The installer and portable ZIP go to `release/`.
 
 Linux x64: install libgtk-3-0, libmpv1, libsecret-1-0, ffmpeg, desktop-file-utils, dpkg-deb and appimagetool. The AppImage still requires host desktop/multimedia libraries. macOS: Xcode command-line tools and FFmpeg, e.g. via Homebrew. Build on each target OS and architecture with `python scripts/build.py --clean`. External downloader tools are not bundled.
 
