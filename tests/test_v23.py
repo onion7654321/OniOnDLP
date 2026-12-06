@@ -45,6 +45,7 @@ class V23Tests(unittest.TestCase):
         settings = {'cookies_browser': 'firefox', 'use_browser_cookies': True, 'max_size_mb': 0, 'ffmpeg_dir': 'any'}
         with patch('app.core.ffmpeg_dir', return_value='/example/ffmpeg'), \
              patch('app.core.cli_exe', return_value='yt-dlp.exe'), \
+             patch('app.core.resolve_tool', return_value=Path(__file__)), \
              patch('pathlib.Path.mkdir'):
             cmd = command_for_job(job, settings)
         self.assertIn('--cookies-from-browser', cmd)

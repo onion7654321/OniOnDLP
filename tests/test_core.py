@@ -15,6 +15,7 @@ class CoreTests(unittest.TestCase):
         d.update(changes)
         return DownloadJob(**d)
 
+    @patch("app.core.resolve_tool", return_value=Path(__file__))
     @patch("app.core.ffmpeg_dir", return_value="C:/ffmpeg/bin")
     @patch("app.core.cli_exe", return_value="C:/tools/yt-dlp.exe")
     def test_mp4_quality(self, *_):
@@ -25,6 +26,7 @@ class CoreTests(unittest.TestCase):
         self.assertIn("1500M", cmd)
         self.assertIn("--no-playlist", cmd)
 
+    @patch("app.core.resolve_tool", return_value=Path(__file__))
     @patch("app.core.ffmpeg_dir", return_value="C:/ffmpeg/bin")
     @patch("app.core.cli_exe", return_value="C:/tools/yt-dlp.exe")
     def test_mp3_cut(self, *_):
@@ -33,6 +35,7 @@ class CoreTests(unittest.TestCase):
         self.assertIn("*00:01:00-00:01:35", cmd)
         self.assertIn("--download-sections", cmd)
 
+    @patch("app.core.resolve_tool", return_value=Path(__file__))
     @patch("app.core.ffmpeg_dir", return_value="C:/ffmpeg/bin")
     @patch("app.core.cli_exe", return_value="C:/tools/yt-dlp.exe")
     def test_playlist_limit(self, *_):

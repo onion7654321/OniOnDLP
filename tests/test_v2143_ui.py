@@ -28,14 +28,15 @@ class CompactUiTests(unittest.TestCase):
         icon = next(k.value for k in assignment.value.keywords if k.arg == 'icon')
         self.assertEqual(icon.attr, 'SETTINGS_OUTLINED')
 
-    def test_remove_is_red_and_after_collapse(self):
+    def test_remove_is_before_collapse(self):
         row = self.methods['card_corner_actions'].body[0].value
         kw = {k.arg: k.value for k in row.keywords}
         self.assertEqual(kw['spacing'].value, 16)
-        collapse, remove = kw['controls'].elts
+        remove, collapse = kw['controls'].elts
         self.assertEqual(next(k.value for k in collapse.keywords if k.arg == 'icon').orelse.attr, 'EXPAND_LESS')
         self.assertEqual(next(k.value for k in remove.keywords if k.arg == 'icon').attr, 'CLOSE')
-        self.assertEqual(next(k.value for k in remove.keywords if k.arg == 'icon_color').id, 'RED')
+        color = next(k.value for k in remove.keywords if k.arg == 'icon_color')
+        self.assertEqual(color.func.attr, 'neutral_button_fg')
 
     def test_full_editor_uses_native_paste(self):
         calls = [n for n in ast.walk(self.methods['expand_urls']) if isinstance(n, ast.Call)]
