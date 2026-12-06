@@ -1,3 +1,10 @@
+# OniOnDLP 0.1
+
+- First public open-source release for Windows, Linux and macOS.
+- Unified video, audio, playlist and stream downloads, batch options, history and clipboard support.
+
+## Development history
+
 # OniOnDLP 2.14.5
 
 - Only show the batch Download button in All mode.

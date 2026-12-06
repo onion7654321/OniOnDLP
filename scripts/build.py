@@ -19,7 +19,9 @@ def run(*args):
 def build():
     args = ["flet", "pack", "main.py", "--name", "OniOnDLP", "--yes", "--add-data", "assets:assets"]
     if sys.platform == "win32":
-        args += ["--onedir", "--icon", "assets/logo.ico", "--product-name", "OniOnDLP", "--file-version", VERSION + ".0", "--product-version", VERSION + ".0"]
+        # Windows version resources need four numeric parts.
+        win_version = ".".join((VERSION.split(".") + ["0"] * 4)[:4])
+        args += ["--onedir", "--icon", "assets/logo.ico", "--product-name", "OniOnDLP", "--file-version", win_version, "--product-version", win_version]
     elif sys.platform == "darwin":
         args += ["--icon", "assets/logo.icns", "--bundle-id", "io.github.onion7654321.oniondlp", "--product-name", "OniOnDLP", "--product-version", VERSION]
     if sys.platform.startswith("linux"):

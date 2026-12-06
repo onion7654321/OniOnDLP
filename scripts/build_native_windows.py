@@ -25,7 +25,7 @@ def main():
     # A minimal stage avoids packing .venv, git data, backups or prior distribution files.
     output = ROOT / 'dist-native' / 'OniOnDLP'
     subprocess.run(['flet', 'build', 'windows', str(stage), '--project', 'oniondlp',
-                    '--product', 'OniOnDLP', '--build-version', __version__,
+                    '--product', 'OniOnDLP', '--build-version', '.'.join((__version__.split('.') + ['0'] * 3)[:3]),
                     '--output', str(output), '--yes'], cwd=ROOT, check=True)
     executable = next((p for p in output.glob('*.exe') if p.stem.lower() == 'oniondlp'), None)
     if not executable:
