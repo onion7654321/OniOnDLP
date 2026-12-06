@@ -34,7 +34,18 @@ jobs:
           sudo install /tmp/appimagetool /usr/local/bin/appimagetool
       - name: Install Windows packaging tools
         if: runner.os == 'Windows'
-        run: choco install innosetup --version=6.4.3 -y --no-progress
+        shell: pwsh
+        run: |
+          $paths = @(
+            "$env:ProgramFiles\Inno Setup 7\ISCC.exe",
+            "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          )
+          if (-not ($paths | Where-Object { Test-Path $_ })) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - run: python -m pip install '.[build,dev]'
       - run: python -m pip check
       - run: python -m ruff check app scripts tests main.py
