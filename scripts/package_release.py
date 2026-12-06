@@ -7,7 +7,7 @@ import zipfile
 
 def package(root: Path) -> tuple[Path, Path]:
     version_source = (root / 'app' / '__init__.py').read_text(encoding='utf-8')
-    match = re.search(r'__version__\s*=\s*["\']([0-9]+\.[0-9]+\.[0-9]+)["\']', version_source)
+    match = re.search(r'__version__\s*=\s*["\']([0-9]+\.[0-9]+(?:\.[0-9]+)?)["\']', version_source)
     if not match:
         raise ValueError('App version not found.')
     build = root / 'dist' / 'OniOnDLP'

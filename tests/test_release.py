@@ -142,6 +142,18 @@ class OutputTests(unittest.TestCase):
 
 
 class PackageTests(unittest.TestCase):
+    def test_short_release_version(self):
+        from scripts.package_release import package
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'app').mkdir()
+            (root / 'app' / '__init__.py').write_text('__version__ = "0.1"', encoding='utf-8')
+            build = root / 'dist' / 'OniOnDLP'
+            (build / '_internal').mkdir(parents=True)
+            (build / 'OniOnDLP.exe').write_bytes(b'fake executable')
+            archive, _ = package(root)
+            self.assertEqual(archive.name, 'OniOnDLP-0.1-Windows-x64.zip')
+
     def test_package_full_folder_and_checksum(self):
         import hashlib
         import zipfile
