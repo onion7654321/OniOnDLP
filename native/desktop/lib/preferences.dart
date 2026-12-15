@@ -538,6 +538,10 @@ extension _Preferences on _OniOnDlpState {
                 Text(
                   _appCheckFailed
                       ? 'Update check unavailable'
+                      : _checkingForUpdates
+                      ? 'Checking…'
+                      : _updateRevision == 0
+                      ? 'Not checked'
                       : 'No newer release',
                   style: TextStyle(fontSize: 11, color: _muted),
                 ),
@@ -555,7 +559,17 @@ extension _Preferences on _OniOnDlpState {
     bool refresh = false,
     bool chooseFile = false,
   }) {
-    final value = _queue.settings[key] as String? ?? '';
+    final saved = _queue.settings[key] as String? ?? '';
+    final tool = switch (key) {
+      'tools_dir' => 'yt-dlp',
+      'ffmpeg_dir' => 'ffmpeg',
+      'deno_dir' => 'deno',
+      _ => null,
+    };
+    final detected = (_tools?[tool] as Map?)?['path'] as String?;
+    final value = saved.isNotEmpty || detected == null
+        ? saved
+        : p.dirname(detected);
     Future<void> save(String value) async {
       await _save({key: value.trim()});
       if (refresh && mounted) await _checkForUpdates();
@@ -573,7 +587,11 @@ extension _Preferences on _OniOnDlpState {
                 initialValue: value,
                 style: const TextStyle(fontSize: 14),
                 decoration: InputDecoration(
-                  hintText: chooseFile ? label : null,
+                  hintText: chooseFile
+                      ? label
+                      : tool != null
+                      ? 'Auto-detect'
+                      : null,
                   contentPadding: const EdgeInsets.all(15),
                 ),
                 onFieldSubmitted: save,
