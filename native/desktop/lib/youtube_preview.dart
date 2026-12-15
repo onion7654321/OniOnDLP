@@ -44,16 +44,32 @@ class _YouTubePreviewDialogState extends State<YouTubePreviewDialog> {
 
   Future<void> _load() async {
     try {
+      final embed = Uri.https('www.youtube.com', '/embed/${widget.videoId}', {
+        'enablejsapi': '1',
+        'origin': _origin,
+        'playsinline': '1',
+      });
       await _controller.setBackgroundColor(Colors.black);
       await _controller.setJavaScriptMode(JavaScriptMode.unrestricted);
       await _controller.setNavigationDelegate(
         NavigationDelegate(
-          onNavigationRequest: (request) =>
-              !request.isMainFrame ||
-                  request.url == _page ||
-                  request.url == 'about:blank'
-              ? NavigationDecision.navigate
-              : NavigationDecision.prevent,
+          onNavigationRequest: (request) {
+            final uri = Uri.tryParse(request.url);
+            // WebKitGTK can report iframe navigations as main-frame requests.
+            final isEmbed =
+                uri != null &&
+                uri.scheme == 'https' &&
+                uri.host == embed.host &&
+                uri.port == embed.port &&
+                uri.userInfo.isEmpty &&
+                uri.path == embed.path;
+            return !request.isMainFrame ||
+                    request.url == _page ||
+                    request.url == 'about:blank' ||
+                    isEmbed
+                ? NavigationDecision.navigate
+                : NavigationDecision.prevent;
+          },
           onWebResourceError: (error) {
             if (error.isForMainFrame == true) {
               _fail('Could not load the embedded YouTube player.');
@@ -76,11 +92,6 @@ class _YouTubePreviewDialogState extends State<YouTubePreviewDialog> {
         },
       );
       if (!mounted) return;
-      final embed = Uri.https('www.youtube.com', '/embed/${widget.videoId}', {
-        'enablejsapi': '1',
-        'origin': _origin,
-        'playsinline': '1',
-      });
       await _controller.loadHtmlString('''
 <!doctype html>
 <meta charset="utf-8">
