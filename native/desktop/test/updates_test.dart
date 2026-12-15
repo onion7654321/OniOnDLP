@@ -8,6 +8,35 @@ import 'package:oniondlp/updates.dart';
 import 'package:pub_semver/pub_semver.dart';
 
 void main() {
+  test('uses the saved HTTPS app update feed', () async {
+    final client = MockClient((request) async {
+      expect(request.url.toString(), 'https://example.org/app.json');
+      return http.Response(
+        jsonEncode({
+          'version': '0.3.0',
+          'url': 'https://example.org/app.zip',
+          'sha256': List.filled(64, 'a').join(),
+        }),
+        200,
+      );
+    });
+    final update = await checkAppUpdate(
+      Version.parse('0.2.0-dev.8'),
+      manifestUrl: 'https://example.org/app.json',
+      client: client,
+    );
+    expect(update?.version, Version.parse('0.3.0'));
+    expect(update?.url.toString(), 'https://example.org/app.zip');
+    await expectLater(
+      checkAppUpdate(
+        Version.parse('0.2.0'),
+        manifestUrl: 'http://example.org/app.json',
+        client: client,
+      ),
+      throwsFormatException,
+    );
+  });
+
   test('the Flutter preview does not offer the older Flet release', () async {
     final client = MockClient(
       (_) async => http.Response(

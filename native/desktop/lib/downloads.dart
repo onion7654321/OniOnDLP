@@ -211,42 +211,36 @@ extension _Downloads on _OniOnDlpState {
             spacing: 10,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              _label('DOWNLOAD MODE'),
-              ChoiceChip(
-                label: const Text('Individual'),
-                selected: !_batchAll,
-                onSelected: (_) => _update(() => _batchAll = false),
+              const Text(
+                'Batch mode',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
               ),
-              ChoiceChip(
-                label: const Text('All'),
-                selected: _batchAll,
-                onSelected: (_) => _update(() => _batchAll = true),
+              _choiceButton(
+                'Individual',
+                !_batchAll,
+                () => _update(() => _batchAll = false),
+              ),
+              _choiceButton(
+                'All',
+                _batchAll,
+                () => _update(() => _batchAll = true),
               ),
             ],
           ),
-          if (_batchAll) ...[
+          if (!_batchAll) ...[
             const SizedBox(height: 12),
+            Text(
+              'Choose a format and download from each item.',
+              style: TextStyle(fontSize: 11, color: _muted),
+            ),
+          ],
+          if (_batchAll) ...[
+            const SizedBox(height: 14),
             Wrap(
-              spacing: 10,
-              runSpacing: 8,
+              spacing: 12,
+              runSpacing: 10,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                for (final (mode, label) in [
-                  ('video', 'Videos'),
-                  ('playlist', 'Playlists'),
-                  ('stream', 'Streams'),
-                ])
-                  FilterChip(
-                    label: Text(label),
-                    selected: _batchTypes.contains(mode),
-                    onSelected: (enabled) => _update(() {
-                      if (enabled) {
-                        _batchTypes.add(mode);
-                      } else {
-                        _batchTypes.remove(mode);
-                      }
-                    }),
-                  ),
                 _formatField(
                   _batchFormat,
                   formats,
@@ -255,32 +249,69 @@ extension _Downloads on _OniOnDlpState {
                     _batchQuality = qualities(value, videoHeights).first;
                   }),
                 ),
-                SizedBox(
-                  width: 155,
-                  child: DropdownButtonFormField<int>(
-                    key: ValueKey('batch-$_batchFormat-$selected'),
-                    initialValue: selected,
-                    items: [
-                      for (final quality in available)
-                        DropdownMenuItem(
-                          value: quality,
-                          child: Text(qualityLabel(_batchFormat, quality)),
-                        ),
-                    ],
-                    onChanged: (value) => _update(() => _batchQuality = value!),
+                Text('Quality', style: TextStyle(fontSize: 12, color: _muted)),
+                for (final quality in available)
+                  _choiceButton(
+                    qualityLabel(_batchFormat, quality),
+                    selected == quality,
+                    () => _update(() => _batchQuality = quality),
                   ),
-                ),
-                FilledButton.icon(
-                  onPressed: _batchTypes.isEmpty
-                      ? null
-                      : () {
-                          _batchQuality = selected;
-                          unawaited(_startBatch());
-                        },
-                  icon: const Icon(Icons.download),
-                  label: const Text('Download'),
-                ),
               ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 10,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  'Link types',
+                  style: TextStyle(fontSize: 12, color: _muted),
+                ),
+                for (final (mode, label) in [
+                  ('video', 'Videos / audio'),
+                  ('playlist', 'Playlists'),
+                  ('stream', 'Streams'),
+                ])
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Checkbox(
+                        visualDensity: VisualDensity.compact,
+                        value: _batchTypes.contains(mode),
+                        onChanged: (enabled) => _update(() {
+                          if (enabled == true) {
+                            _batchTypes.add(mode);
+                          } else {
+                            _batchTypes.remove(mode);
+                          }
+                        }),
+                      ),
+                      GestureDetector(
+                        onTap: () => _update(() {
+                          if (!_batchTypes.remove(mode)) _batchTypes.add(mode);
+                        }),
+                        child: Text(
+                          label,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton.icon(
+                onPressed: _batchTypes.isEmpty
+                    ? null
+                    : () {
+                        _batchQuality = selected;
+                        unawaited(_startBatch());
+                      },
+                icon: const Icon(Icons.download),
+                label: const Text('Download'),
+              ),
             ),
           ],
         ],
@@ -329,14 +360,14 @@ extension _Downloads on _OniOnDlpState {
       mainAxisSize: MainAxisSize.min,
       children: [
         IconButton(
+          tooltip: 'Remove item',
+          onPressed: item.editable ? () => _queue.remove(item) : null,
+          icon: const Icon(Icons.close),
+        ),
+        IconButton(
           tooltip: item.collapsed ? 'Expand item' : 'Collapse item',
           onPressed: () => _update(() => item.collapsed = !item.collapsed),
           icon: Icon(item.collapsed ? Icons.expand_more : Icons.expand_less),
-        ),
-        IconButton(
-          tooltip: 'Remove item',
-          onPressed: item.editable ? () => _queue.remove(item) : null,
-          icon: const Icon(Icons.close, color: danger),
         ),
       ],
     );
@@ -517,10 +548,19 @@ extension _Downloads on _OniOnDlpState {
                       ? (value) => _update(() => item.format = value!)
                       : null,
                 ),
-              if (item.showQualities && item.downloadable)
+              if (item.downloadable)
                 for (final quality in qualities(item.format, item.resolutions))
                   OutlinedButton(
                     onPressed: () => _start(item, quality),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Theme.of(context).colorScheme.onSurface,
+                      side: BorderSide(color: _border),
+                      minimumSize: const Size(84, 36),
+                      textStyle: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 13,
+                      ),
+                    ),
                     child: Text(qualityLabel(item.format, quality)),
                   ),
               ...actions,
@@ -558,11 +598,25 @@ extension _Downloads on _OniOnDlpState {
         onTap: item.editable && item.enabled
             ? () => _rename(context, item)
             : null,
-        child: Text(
-          item.displayName,
-          maxLines: item.collapsed ? 1 : 2,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                item.displayName,
+                maxLines: item.collapsed ? 1 : 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            if (item.editable && item.enabled) ...[
+              const SizedBox(width: 8),
+              Icon(Icons.edit_outlined, size: 15, color: _muted),
+            ],
+          ],
         ),
       ),
     ),
@@ -634,11 +688,10 @@ extension _Downloads on _OniOnDlpState {
         },
         child: const Text('Replace'),
       )
-    else if (item.downloadable)
+    else if (item.downloadable && item.collapsed)
       FilledButton.icon(
         onPressed: () => _update(() {
           item.collapsed = false;
-          item.showQualities = !item.showQualities || _queue.compact;
         }),
         icon: const Icon(Icons.download),
         label: const Text('Download'),

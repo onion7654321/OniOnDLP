@@ -95,7 +95,6 @@ class MediaItem {
   String end = '';
   String outputFolder = '';
   bool collapsed;
-  bool showQualities = false;
   int? duration;
   double progress = 0;
   List<int> resolutions = [];
@@ -290,7 +289,6 @@ class DownloadQueue extends ChangeNotifier {
       item.outputFolder = folder;
       item.files = [];
       item.progress = 0;
-      item.showQualities = false;
       _schedule(item);
     } on FormatException catch (error) {
       report(error.message, error: true);

@@ -60,9 +60,45 @@ Uri _releasePage(String repository, String tag) => Uri(
   pathSegments: [...repository.split('/'), 'releases', 'tag', tag],
 );
 
-Future<Release?> checkAppUpdate(Version current, {http.Client? client}) async {
+Future<Release?> checkAppUpdate(
+  Version current, {
+  http.Client? client,
+  String manifestUrl = '',
+}) async {
   final connection = client ?? createUpdateClient();
   try {
+    if (manifestUrl.isNotEmpty) {
+      final feed = Uri.parse(manifestUrl);
+      if (feed.scheme != 'https' ||
+          !feed.hasAuthority ||
+          feed.userInfo.isNotEmpty) {
+        throw const FormatException('App update feed must use HTTPS.');
+      }
+      final response = await connection
+          .get(feed)
+          .timeout(const Duration(seconds: 30));
+      if (response.statusCode != 200 || response.bodyBytes.length > 100000) {
+        throw const FormatException('Could not read the app update feed.');
+      }
+      final data = jsonDecode(utf8.decode(response.bodyBytes)) as Map;
+      final version = Version.parse(data['version'] as String);
+      if (version <= current ||
+          (!current.isPreRelease && version.isPreRelease)) {
+        return null;
+      }
+      final url = Uri.parse(data['url'] as String);
+      if (url.scheme != 'https' ||
+          !url.hasAuthority ||
+          url.userInfo.isNotEmpty ||
+          !RegExp(
+            r'^[a-fA-F0-9]{64}$',
+          ).hasMatch(data['sha256'] as String? ?? '')) {
+        throw const FormatException(
+          'App update needs an HTTPS URL and SHA-256 checksum.',
+        );
+      }
+      return (version: version, url: url);
+    }
     final releases =
         await _github(connection, '/repos/$_repository/releases', pageSize: 30)
             as List;

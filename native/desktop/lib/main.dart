@@ -47,7 +47,7 @@ class _OniOnDlpState extends State<OniOnDlp> {
   String? _lastClipboard;
   int _tab = 0;
   bool _linksCollapsed = false;
-  bool _options = false;
+  bool _options = true;
   bool _batchAll = false;
   String _batchFormat = 'mp3';
   int _batchQuality = 320;
@@ -124,7 +124,12 @@ class _OniOnDlpState extends State<OniOnDlp> {
       if (mounted) {
         _queue.setSettings(settings);
         _startupUpdates = Timer(const Duration(seconds: 2), () {
-          if (_updateRevision == 0) unawaited(_checkForUpdates());
+          if (_updateRevision != 0) return;
+          if (_queue.settings['check_updates'] != false) {
+            unawaited(_checkForUpdates());
+          } else {
+            unawaited(_loadToolInventory());
+          }
         });
       }
     } catch (error) {
@@ -387,7 +392,22 @@ class _OniOnDlpState extends State<OniOnDlp> {
     _linkFocus.unfocus();
     setState(() => _tab = index);
     if (index == 1) unawaited(_loadHistory());
-    if (index == 2 && _updateRevision == 0) unawaited(_checkForUpdates());
+    if (index == 2 && _updateRevision == 0) {
+      if (_queue.settings['check_updates'] != false) {
+        unawaited(_checkForUpdates());
+      } else if (_tools == null) {
+        unawaited(_loadToolInventory());
+      }
+    }
+  }
+
+  Future<void> _loadToolInventory() async {
+    try {
+      final tools = fields(await _core.request('tool_versions'));
+      if (mounted) _update(() => _tools = tools);
+    } catch (error) {
+      if (mounted) _queue.report(error.toString(), error: true);
+    }
   }
 
   Future<void> _loadHistory() async {
@@ -441,7 +461,10 @@ class _OniOnDlpState extends State<OniOnDlp> {
     Future<void> checkApp() async {
       if (buildVersion.isEmpty) return;
       try {
-        final available = await checkAppUpdate(Version.parse(buildVersion));
+        final available = await checkAppUpdate(
+          Version.parse(buildVersion),
+          manifestUrl: _queue.settings['app_update_manifest'] as String? ?? '',
+        );
         if (!mounted || revision != _updateRevision) return;
         _update(() {
           _appUpdate = available;
