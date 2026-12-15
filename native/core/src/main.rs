@@ -1,6 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use oniondlp_core::{links, media, storage};
+use oniondlp_core::{links, media, storage, tool_updates};
 use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, Write},
@@ -25,6 +25,12 @@ fn dispatch(request: Value, controls: mpsc::Receiver<String>) -> storage::Result
         "save_settings" => storage::save_settings(&request["settings"])?,
         "tools" => media::tool_status(&settings),
         "tool_versions" => media::tool_versions(&settings),
+        "tool_update_root" => json!(tool_updates::root()),
+        "activate_tools" => {
+            let ids: Vec<String> = serde_json::from_value(request["ids"].clone())?;
+            json!(tool_updates::activate(&ids, &settings)?)
+        }
+
         "links" => json!(links::extract(field("text")?)),
         "probe" => media::probe(field("url")?, &settings, &controls)?,
         "download" => media::download(

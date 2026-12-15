@@ -210,16 +210,25 @@ extension _Preferences on _OniOnDlpState {
     final installed = _installedToolVersion(name);
     final latest = _latestTool(name);
     final update = _toolHasUpdate(name);
-    final detail = switch ((path, installed, latest)) {
-      (null, _, _) => 'Not found',
-      (_, null, _) => 'Installed version unavailable',
-      (_, _, null) =>
-        _checkingForUpdates ? 'Checking…' : 'Update check unavailable',
-      (_, final local?, final online?) =>
-        update
-            ? '$local installed · ${online.version} available'
-            : '$local installed',
-    };
+    final group = name == 'ffprobe' ? 'ffmpeg' : name;
+    final ready = _readyUpdates[group];
+    final detail = _downloadingTool == group
+        ? 'Downloading · ${(_downloadProgress * 100).round()}%'
+        : ready != null
+        ? '${ready.version} downloaded'
+        : _toolDownloadErrors[group] ??
+              switch ((path, installed, latest)) {
+                (null, _, _) => 'Not found',
+                (_, null, _) => 'Installed version unavailable',
+                (_, _, null) =>
+                  _checkingForUpdates
+                      ? 'Checking…'
+                      : 'Update check unavailable',
+                (_, final local?, final online?) =>
+                  update
+                      ? '$local installed · ${online.version} available'
+                      : '$local installed',
+              };
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -239,7 +248,9 @@ extension _Preferences on _OniOnDlpState {
               ],
             ),
           ),
-          if (latest != null && (update || path == null))
+          if (latest != null &&
+              latest.asset == null &&
+              (update || path == null))
             TextButton(
               onPressed: () => _openRelease(latest.url),
               child: Text(update ? 'View update' : 'Get tool'),

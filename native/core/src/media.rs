@@ -56,6 +56,11 @@ fn is_executable(path: &Path) -> bool {
 }
 
 pub fn resolve_tool(name: &str, settings: &Value) -> Option<PathBuf> {
+    if let Some(path) = crate::tool_updates::managed_tool(name, settings)
+        && is_executable(&path)
+    {
+        return fs::canonicalize(path).ok();
+    }
     let installed = storage::app_dir().join("tools");
     let bundle = env::current_exe()
         .ok()

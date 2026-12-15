@@ -14,7 +14,7 @@ Run from the repository root:
 dart native/build.dart
 ```
 
-Run the app from its complete output bundle. Add yt-dlp, FFmpeg and FFprobe to PATH or choose the tools folder in Settings. Put FFprobe beside FFmpeg. Set the Deno path when YouTube requires a JavaScript runtime. The core executable is included in the desktop bundle. The external media tools are installed separately. The Linux preview player uses your distribution’s libmpv runtime package.
+Run the app from its complete output bundle. Add yt-dlp, FFmpeg and FFprobe to PATH or choose the tools folder in Settings. Put FFprobe beside FFmpeg. Set the Deno path when YouTube requires a JavaScript runtime. The core executable is included in the desktop bundle. OniOnDLP can prepare missing media tools using the updater below. The Linux preview player uses your distribution’s libmpv runtime package.
 
 Checks:
 
@@ -32,6 +32,8 @@ In Flutter development mode, set `ONIONDLP_CORE` to the absolute path of the bui
 
 Enable **Settings → Downloads → Video preview**. Open a preview from a media card and use **Copy timestamp** to copy the current playback time in HH:MM:SS.
 
-After startup, OniOnDLP checks published versions for the app, yt-dlp, FFmpeg, FFprobe, and Deno. **Settings → Tools** shows local versions and links to the publisher for available updates. FFmpeg and FFprobe share the same release.
+After startup, OniOnDLP checks published versions for the app, yt-dlp, FFmpeg, FFprobe, and Deno. Tool packages with a published SHA-256 digest are downloaded and prepared in the background. Click **Update** next to **Downloads** to activate the prepared tools. FFmpeg and FFprobe are installed together. Tool packages are stored in OniOnDLP's data folder. Existing downloads can continue using the tool paths they opened with.
 
-Filename editing sets the next output name. Renaming existing downloaded files, automatic update installation, and shutdown on completion are pending.
+The tool updater uses the yt-dlp and Deno release repositories, BtbN for FFmpeg on Windows and Linux, and binmgr for FFmpeg on macOS. **Settings → Tools** shows the detected versions and download status. App releases can be opened from Settings.
+
+Filename editing sets the next output name. Renaming existing downloaded files, automatic installation of app releases, and shutdown on completion are pending.

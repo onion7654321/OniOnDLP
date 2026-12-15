@@ -117,3 +117,5 @@ mod tests {
 pub mod links;
 pub mod media;
 pub mod storage;
+
+pub mod tool_updates;

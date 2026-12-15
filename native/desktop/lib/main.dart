@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:file_selector/file_selector.dart';
 // Keep the SDK Material widgets until the preview moves to the standalone package.
@@ -13,6 +14,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'core.dart';
 import 'preview.dart';
 import 'queue.dart';
+import 'tool_download.dart';
 import 'updates.dart';
 
 part 'downloads.dart';
@@ -59,9 +61,14 @@ class _OniOnDlpState extends State<OniOnDlp> {
   bool _appCheckFailed = false;
   int _updateRevision = 0;
   Release? _appUpdate;
-  Map<String, Release?> _toolUpdates = const {};
+  Map<String, ToolRelease?> _toolUpdates = const {};
+  final _readyUpdates = <String, PreparedTool>{};
+  final _toolDownloadErrors = <String, String>{};
+  String? _downloadingTool;
+  double _downloadProgress = 0;
+  bool _applyingUpdates = false;
 
-  Release? _latestTool(String name) =>
+  ToolRelease? _latestTool(String name) =>
       _toolUpdates[name == 'ffprobe' ? 'ffmpeg' : name];
 
   Version? _installedToolVersion(String name) {
@@ -75,8 +82,23 @@ class _OniOnDlpState extends State<OniOnDlp> {
     return installed != null && latest != null && installed < latest.version;
   }
 
-  bool get _updatesAvailable =>
-      _appUpdate != null || toolNames.any(_toolHasUpdate);
+  bool _needsToolPackage(String tool, Version version) {
+    final inventory = _tools;
+    if (inventory == null) return false;
+    final names = tool == 'ffmpeg' ? ['ffmpeg', 'ffprobe'] : [tool];
+    var needsUpdate = false;
+    for (final name in names) {
+      final info = inventory[name] as Map?;
+      if (info?['path'] == null) {
+        needsUpdate = true;
+        continue;
+      }
+      final installed = _installedToolVersion(name);
+      if (installed == null || installed > version) return false;
+      needsUpdate |= installed < version;
+    }
+    return needsUpdate;
+  }
 
   bool get _dark => _queue.settings['theme'] == 'dark';
   Color get _card => _dark ? const Color(0xff22262d) : Colors.white;
@@ -374,6 +396,7 @@ class _OniOnDlpState extends State<OniOnDlp> {
   }
 
   Future<void> _checkForUpdates() async {
+    if (_checkingForUpdates || _applyingUpdates) return;
     final revision = ++_updateRevision;
     _update(() => _checkingForUpdates = true);
 
@@ -390,7 +413,10 @@ class _OniOnDlpState extends State<OniOnDlp> {
       _update(() {
         _tools = installed ?? _tools;
         _toolUpdates = latest;
+        _toolDownloadErrors.clear();
       });
+      if (installed == null) return;
+      await _prepareToolUpdates(latest);
     }
 
     Future<void> checkApp() async {
@@ -412,6 +438,92 @@ class _OniOnDlpState extends State<OniOnDlp> {
     await Future.wait([checkTools(), checkApp()]);
     if (mounted && revision == _updateRevision) {
       _update(() => _checkingForUpdates = false);
+    }
+  }
+
+  Future<void> _prepareToolUpdates(Map<String, ToolRelease?> latest) async {
+    try {
+      final root = await _core.request('tool_update_root') as String;
+      final cached = await Isolate.run(() => readyToolDownloads(root));
+      if (!mounted) return;
+      _update(() {
+        _readyUpdates.removeWhere(
+          (tool, prepared) => !_needsToolPackage(tool, prepared.version),
+        );
+        for (final prepared in cached) {
+          final previous = _readyUpdates[prepared.tool];
+          if (_needsToolPackage(prepared.tool, prepared.version) &&
+              (previous == null || prepared.version > previous.version)) {
+            _readyUpdates[prepared.tool] = prepared;
+          }
+        }
+      });
+      for (final entry in latest.entries) {
+        final tool = entry.key;
+        final release = entry.value;
+        if (release == null ||
+            release.asset == null ||
+            !_needsToolPackage(tool, release.version) ||
+            (_readyUpdates[tool]?.version ?? Version(0, 0, 0)) >=
+                release.version) {
+          continue;
+        }
+        _update(() {
+          _downloadingTool = tool;
+          _downloadProgress = 0;
+        });
+        try {
+          final prepared = await downloadTool(
+            root,
+            tool,
+            release,
+            onProgress: (progress) {
+              if (mounted) _update(() => _downloadProgress = progress);
+            },
+          );
+          if (!mounted) return;
+          _update(() => _readyUpdates[tool] = prepared);
+        } catch (error) {
+          if (!mounted) return;
+          _update(() => _toolDownloadErrors[tool] = 'Download failed. $error');
+        } finally {
+          if (mounted) _update(() => _downloadingTool = null);
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        _queue.report('Tool updates unavailable. $error', error: true);
+      }
+    }
+  }
+
+  Future<void> _applyToolUpdates() async {
+    if (_applyingUpdates || _readyUpdates.isEmpty) return;
+    final pending = Map<String, PreparedTool>.of(_readyUpdates);
+    _update(() => _applyingUpdates = true);
+    try {
+      final applied =
+          await _core.request('activate_tools', {
+                'ids': [for (final update in pending.values) update.id],
+              })
+              as List;
+      if (!mounted) return;
+      _update(() {
+        for (final tool in applied.cast<String>()) {
+          if (_readyUpdates[tool]?.id == pending[tool]?.id) {
+            _readyUpdates.remove(tool);
+          }
+        }
+      });
+      _queue.report('Updated ${applied.join(', ')}.');
+      final tools = fields(await _core.request('tool_versions'));
+      if (mounted) _update(() => _tools = tools);
+    } catch (error) {
+      if (mounted) {
+        _queue.report('Could not apply tool updates. $error', error: true);
+      }
+    } finally {
+      if (mounted) _update(() => _applyingUpdates = false);
     }
   }
 
@@ -519,6 +631,15 @@ class _OniOnDlpState extends State<OniOnDlp> {
                     fit: BoxFit.contain,
                   ),
                   const Spacer(),
+                  if (_readyUpdates.isNotEmpty || _applyingUpdates)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: FilledButton.icon(
+                        onPressed: _applyingUpdates ? null : _applyToolUpdates,
+                        icon: const Icon(Icons.system_update_alt, size: 18),
+                        label: Text(_applyingUpdates ? 'Updating…' : 'Update'),
+                      ),
+                    ),
                   for (final (index, name) in [
                     'Downloads',
                     'History',
@@ -565,16 +686,19 @@ class _OniOnDlpState extends State<OniOnDlp> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      _queue.notice,
+                      _downloadingTool == null
+                          ? _queue.notice
+                          : 'Downloading $_downloadingTool · ${(_downloadProgress * 100).round()}%',
+
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 12),
                     ),
                   ),
-                  if (_updatesAvailable && _tab != 2)
+                  if (_appUpdate != null && _tab != 2)
                     TextButton(
                       onPressed: () => _selectTab(2),
-                      child: const Text('Updates available'),
+                      child: const Text('App update available'),
                     ),
                 ],
               ),
