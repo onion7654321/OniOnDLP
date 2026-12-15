@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     env, fs,
     io::{self, BufRead, BufReader},
     path::{Path, PathBuf},
@@ -422,6 +422,31 @@ fn codec_present(format: &Value, codec: &str) -> bool {
     format[codec].as_str().is_some_and(|codec| codec != "none")
 }
 
+fn preview_variant(info: &Value, video: &Value, audio: Option<&Value>) -> Option<Value> {
+    let mut headers = serde_json::Map::new();
+    for entry in [&info["http_headers"], &video["http_headers"]] {
+        if let Some(values) = entry.as_object() {
+            for (name, value) in values {
+                let name = name.to_ascii_lowercase();
+                if matches!(
+                    name.as_str(),
+                    "user-agent" | "referer" | "origin" | "accept" | "accept-language"
+                ) && let Some(value) = value.as_str()
+                    && !value.chars().any(char::is_control)
+                {
+                    headers.insert(name, json!(value));
+                }
+            }
+        }
+    }
+    Some(json!({
+        "url": preview_url(video)?,
+        "audio_url": audio.and_then(preview_url),
+        "height": video["height"].as_u64().filter(|height| *height > 0),
+        "headers": headers,
+    }))
+}
+
 fn preview_source(info: &Value) -> Option<Value> {
     let formats: Vec<_> = info["formats"]
         .as_array()?
@@ -453,27 +478,54 @@ fn preview_source(info: &Value) -> Option<Value> {
         .max_by_key(video_rank);
     let (media, extra_audio) = match (combined, video, audio) {
         (Some(combined), _, _) => (combined, None),
-        (None, Some(video), audio) => (video, audio.and_then(preview_url)),
+        (None, Some(video), audio) => (video, audio),
         (None, None, Some(audio)) => (audio, None),
         (None, None, None) => return None,
     };
-    let mut headers = serde_json::Map::new();
-    for entry in [&info["http_headers"], &media["http_headers"]] {
-        if let Some(values) = entry.as_object() {
-            for (name, value) in values {
-                let name = name.to_ascii_lowercase();
-                if matches!(
-                    name.as_str(),
-                    "user-agent" | "referer" | "origin" | "accept" | "accept-language"
-                ) && let Some(value) = value.as_str()
-                    && !value.chars().any(char::is_control)
-                {
-                    headers.insert(name, json!(value));
-                }
-            }
+
+    let mut source = preview_variant(info, media, extra_audio)?;
+    let rank = |format: &Value| {
+        (
+            codec_present(format, "acodec"),
+            format["ext"] == "mp4",
+            format["tbr"].as_f64().unwrap_or_default() as u64,
+        )
+    };
+    let mut heights: BTreeMap<u64, &Value> = BTreeMap::new();
+    for format in formats {
+        if !codec_present(format, "vcodec")
+            || (audio.is_none()
+                && codec_present(media, "acodec")
+                && !codec_present(format, "acodec"))
+        {
+            continue;
+        }
+        let Some(height) = format["height"].as_u64().filter(|height| *height > 0) else {
+            continue;
+        };
+        if source["height"] == height {
+            continue;
+        }
+        let preferred = heights.entry(height).or_insert(format);
+        if rank(format) > rank(preferred) {
+            *preferred = format;
         }
     }
-    Some(json!({"url": preview_url(media)?, "audio_url": extra_audio, "headers": headers}))
+    source["qualities"] = json!(
+        heights
+            .into_values()
+            .rev()
+            .filter_map(|format| {
+                let extra_audio = if codec_present(format, "acodec") {
+                    None
+                } else {
+                    audio
+                };
+                preview_variant(info, format, extra_audio)
+            })
+            .collect::<Vec<_>>()
+    );
+    Some(source)
 }
 
 fn add_log(log: &mut VecDeque<String>, line: String) {
@@ -828,5 +880,34 @@ mod preview_tests {
         assert_eq!(source["url"], "https://example.org/video");
         assert_eq!(source["audio_url"], "https://example.org/audio");
         assert_eq!(source["headers"], json!({"user-agent":"test player"}));
+    }
+
+    #[test]
+    fn offers_distinct_playable_heights_with_audio_and_headers() {
+        let source = preview_source(&json!({
+            "formats": [
+                {"url":"https://example.org/360","vcodec":"avc1","acodec":"aac","height":360},
+                {"url":"https://example.org/1080","vcodec":"avc1","acodec":"none","height":1080,
+                 "http_headers":{"Referer":"https://example.org/watch","Cookie":"secret"}},
+                {"url":"https://example.org/240-split","vcodec":"avc1","acodec":"none","height":240},
+                {"url":"https://example.org/240","vcodec":"avc1","acodec":"aac","height":240},
+                {"url":"https://example.org/audio","vcodec":"none","acodec":"opus"},
+                {"url":"https://example.org/dash","protocol":"http_dash_segments",
+                 "vcodec":"avc1","acodec":"aac","height":2160}
+            ],
+            "http_headers":{"User-Agent":"test player"}
+        }))
+        .unwrap();
+        assert_eq!(source["url"], "https://example.org/360");
+        let qualities = source["qualities"].as_array().unwrap();
+        assert_eq!(qualities.len(), 2);
+        assert_eq!(qualities[0]["height"], 1080);
+        assert_eq!(qualities[0]["audio_url"], "https://example.org/audio");
+        assert_eq!(
+            qualities[0]["headers"],
+            json!({"user-agent":"test player","referer":"https://example.org/watch"})
+        );
+        assert_eq!(qualities[1]["url"], "https://example.org/240");
+        assert_eq!(qualities[1]["audio_url"], Value::Null);
     }
 }

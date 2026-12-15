@@ -9,32 +9,75 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import 'queue.dart' show timestamp;
 
+class PreviewSource {
+  const PreviewSource(
+    this.uri, {
+    this.height,
+    this.audio,
+    this.headers = const {},
+  });
+
+  final Uri uri;
+  final int? height;
+  final Uri? audio;
+  final Map<String, String> headers;
+
+  String get label => height == null ? 'Source' : '${height}p';
+
+  static PreviewSource? fromMetadata(Object? data) {
+    if (data is! Map) return null;
+    final uri = _webUri(data['url']);
+    if (uri == null) return null;
+    final height = data['height'];
+    return PreviewSource(
+      uri,
+      height: height is int && height > 0 ? height : null,
+      audio: _webUri(data['audio_url']),
+      headers: Map<String, String>.from(data['headers'] as Map? ?? const {}),
+    );
+  }
+
+  static Uri? _webUri(Object? value) {
+    final uri = value is String ? Uri.tryParse(value) : null;
+    return uri != null &&
+            ['http', 'https'].contains(uri.scheme) &&
+            uri.hasAuthority
+        ? uri
+        : null;
+  }
+}
+
 class PreviewDialog extends StatefulWidget {
   const PreviewDialog({
     required this.title,
-    required this.uri,
-    required this.headers,
-    this.audioUrl,
+    required this.sources,
+    this.live = false,
     super.key,
-  });
+  }) : assert(sources.length > 0);
 
   final String title;
-  final Uri uri;
-  final Map<String, String> headers;
-  final String? audioUrl;
+  final List<PreviewSource> sources;
+  final bool live;
 
   @override
   State<PreviewDialog> createState() => _PreviewDialogState();
 }
 
 class _PreviewDialogState extends State<PreviewDialog> {
+  static const _rates = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+
   Player? _player;
   VideoController? _video;
-  StreamSubscription<String>? _errors;
-  StreamSubscription<Duration>? _start;
+  late PreviewSource _source = widget.sources.first;
+  Completer<bool>? _loadingTracks;
   Duration? _scrubPosition;
   String? _error;
+  String? _notice;
+  bool _loading = true;
   bool _copied = false;
+  double _volume = 100;
+  double _audibleVolume = 100;
+  double _rate = 1;
 
   @override
   void initState() {
@@ -48,34 +91,101 @@ class _PreviewDialogState extends State<PreviewDialog> {
     try {
       MediaKit.ensureInitialized();
       final player = _player = Player();
-      _errors = player.stream.error.listen((_) {
-        if (mounted && player.state.position == Duration.zero) {
-          setState(() => _error = 'Could not play this preview.');
-        }
-      });
-      _start = player.stream.position
-          .where((position) => position > Duration.zero)
-          .take(1)
-          .listen((_) {
-            if (mounted && _error != null) setState(() => _error = null);
-          });
       setState(() => _video = VideoController(player));
-      await player.open(
-        Media(widget.uri.toString(), httpHeaders: widget.headers),
-      );
-      final audioUrl = widget.audioUrl;
-      if (mounted && audioUrl != null) {
-        await player.setAudioTrack(AudioTrack.uri(audioUrl));
-      }
+      await _load(player, _source, play: true);
     } catch (_) {
-      if (mounted) setState(() => _error = 'Could not open the in-app player.');
+      if (mounted) setState(() => _error = 'Could not play this preview.');
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _load(
+    Player player,
+    PreviewSource source, {
+    required bool play,
+    Duration? position,
+  }) async {
+    final ready = _loadingTracks = Completer<bool>();
+    final tracks = player.stream.tracks.listen((tracks) {
+      final hasMedia = [
+        ...tracks.video,
+        ...tracks.audio,
+      ].any((track) => track.id != 'auto' && track.id != 'no');
+      if (hasMedia && !ready.isCompleted) ready.complete(true);
+    });
+    final errors = player.stream.error.listen((_) {
+      if (!ready.isCompleted) ready.complete(false);
+    });
+    try {
+      await player.open(
+        Media(
+          source.uri.toString(),
+          httpHeaders: source.headers,
+          start: position,
+        ),
+        play: false,
+      );
+      if (!mounted) return;
+      if (!await ready.future.timeout(const Duration(seconds: 20))) {
+        throw StateError('Preview tracks could not be loaded.');
+      }
+      if (!mounted) return;
+      final audio = source.audio;
+      if (audio != null) {
+        await player.setAudioTrack(AudioTrack.uri(audio.toString()));
+      }
+      if (mounted && play) await player.play();
+    } finally {
+      _loadingTracks = null;
+      await tracks.cancel();
+      await errors.cancel();
+    }
+  }
+
+  Future<void> _changeQuality(Player player, PreviewSource? source) async {
+    if (source == null || source == _source || _loading) return;
+    final previous = _source;
+    final play = player.state.playing;
+    final position = !widget.live && player.state.position > Duration.zero
+        ? player.state.position
+        : null;
+    setState(() {
+      _source = source;
+      _loading = true;
+      _error = null;
+      _notice = null;
+      _copied = false;
+      _scrubPosition = null;
+    });
+    try {
+      await _load(player, source, play: play, position: position);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _source = previous);
+      try {
+        await _load(player, previous, play: play, position: position);
+        if (mounted) setState(() => _notice = 'Could not switch quality.');
+      } catch (_) {
+        if (mounted) setState(() => _error = 'Could not play this preview.');
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _setVolume(Player player, double volume) {
+    setState(() {
+      _volume = volume;
+      if (volume > 0) _audibleVolume = volume;
+    });
+    unawaited(player.setVolume(volume));
   }
 
   @override
   void dispose() {
-    unawaited(_errors?.cancel());
-    unawaited(_start?.cancel());
+    final loading = _loadingTracks;
+    if (loading != null && !loading.isCompleted) loading.complete(false);
     unawaited(_player?.dispose());
     super.dispose();
   }
@@ -96,28 +206,33 @@ class _PreviewDialogState extends State<PreviewDialog> {
                 aspectRatio: 16 / 9,
                 child: ColoredBox(
                   color: Colors.black,
-                  child: _video != null
-                      ? Video(controller: _video!, controls: NoVideoControls)
-                      : _error == null
-                      ? const Center(
-                          child: CircularProgressIndicator(color: Colors.white),
-                        )
-                      : null,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      if (_video != null)
+                        Video(controller: _video!, controls: NoVideoControls),
+                      if (_loading)
+                        const CircularProgressIndicator(color: Colors.white),
+                    ],
+                  ),
                 ),
               ),
             ),
-            if (_error != null)
+            if ((_error ?? _notice) case final message?)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
-                child: Text(_error!),
+                child: Text(message),
               ),
-            if (player != null) _controls(player),
+            if (player != null) ...[
+              _controls(player),
+              _playbackOptions(player),
+            ],
           ],
         ),
       ),
       actions: [
         TextButton.icon(
-          onPressed: player == null || _error != null
+          onPressed: player == null || _loading || _error != null
               ? null
               : () async {
                   await Clipboard.setData(
@@ -141,6 +256,92 @@ class _PreviewDialogState extends State<PreviewDialog> {
     );
   }
 
+  Widget _playbackOptions(Player player) {
+    final enabled = !_loading && _error == null;
+    final colors = Theme.of(context).colorScheme;
+    final qualities = [...widget.sources]
+      ..sort((a, b) => (b.height ?? 0).compareTo(a.height ?? 0));
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 16,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              tooltip: _volume == 0 ? 'Unmute' : 'Mute',
+              icon: Icon(_volume == 0 ? Icons.volume_off : Icons.volume_up),
+              onPressed: enabled
+                  ? () => _setVolume(player, _volume > 0 ? 0 : _audibleVolume)
+                  : null,
+            ),
+            SizedBox(
+              width: 110,
+              child: Slider(
+                value: _volume,
+                max: 100,
+                activeColor: colors.onSurface,
+                inactiveColor: colors.outlineVariant,
+                semanticFormatterCallback: (value) =>
+                    'Volume ${value.round()}%',
+                onChanged: enabled
+                    ? (value) => _setVolume(player, value)
+                    : null,
+              ),
+            ),
+            SizedBox(width: 38, child: Text('${_volume.round()}%')),
+          ],
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Quality'),
+            const SizedBox(width: 8),
+            DropdownButton<PreviewSource>(
+              value: _source,
+              dropdownColor: colors.surface,
+              items: [
+                for (final source in qualities)
+                  DropdownMenuItem(value: source, child: Text(source.label)),
+              ],
+              onChanged: !_loading && widget.sources.length > 1
+                  ? (source) => _changeQuality(player, source)
+                  : null,
+            ),
+          ],
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Speed'),
+            const SizedBox(width: 8),
+            DropdownButton<double>(
+              value: _rate,
+              dropdownColor: colors.surface,
+              items: [
+                for (final rate in _rates)
+                  DropdownMenuItem(
+                    value: rate,
+                    child: Text(
+                      '${rate == rate.round() ? rate.round() : rate}×',
+                    ),
+                  ),
+              ],
+              onChanged: enabled
+                  ? (rate) {
+                      if (rate == null) return;
+                      setState(() => _rate = rate);
+                      unawaited(player.setRate(rate));
+                    }
+                  : null,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
   Widget _controls(Player player) => StreamBuilder<Duration>(
     stream: player.stream.duration,
     initialData: player.state.duration,
@@ -151,7 +352,8 @@ class _PreviewDialogState extends State<PreviewDialog> {
         final duration = durationSnapshot.data ?? Duration.zero;
         final position =
             _scrubPosition ?? positionSnapshot.data ?? Duration.zero;
-        final seekable = duration > Duration.zero;
+        final seekable =
+            !_loading && _error == null && duration > Duration.zero;
         return Row(
           children: [
             StreamBuilder<bool>(
@@ -159,7 +361,9 @@ class _PreviewDialogState extends State<PreviewDialog> {
               initialData: player.state.playing,
               builder: (context, playing) => IconButton(
                 tooltip: playing.data == true ? 'Pause' : 'Play',
-                onPressed: _error == null ? player.playOrPause : null,
+                onPressed: !_loading && _error == null
+                    ? player.playOrPause
+                    : null,
                 icon: Icon(
                   playing.data == true ? Icons.pause : Icons.play_arrow,
                 ),

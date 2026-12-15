@@ -258,23 +258,24 @@ class _OniOnDlpState extends State<OniOnDlp> {
   Future<void> _openPreview(BuildContext context, MediaItem item) async {
     final file = _existing(item.files);
     final source = item.preview;
-    final uri = file == null
-        ? Uri.tryParse(source?['url'] as String? ?? '')
-        : Uri.file(file);
-    if (uri == null ||
-        (file == null && !['http', 'https'].contains(uri.scheme))) {
+    final initial = file == null
+        ? PreviewSource.fromMetadata(source)
+        : PreviewSource(Uri.file(file));
+    if (initial == null) {
       _queue.report('A playable preview is unavailable.', error: true);
       return;
     }
+    final alternatives = source?['qualities'];
     await showDialog<void>(
       context: context,
       builder: (context) => PreviewDialog(
         title: item.displayName,
-        uri: uri,
-        audioUrl: file == null ? (source?['audio_url'] as String?) : null,
-        headers: file == null
-            ? Map<String, String>.from(source?['headers'] as Map? ?? {})
-            : const {},
+        sources: [
+          initial,
+          if (file == null && alternatives is List)
+            ...alternatives.map(PreviewSource.fromMetadata).nonNulls,
+        ],
+        live: file == null && item.mode == 'stream',
       ),
     );
   }
