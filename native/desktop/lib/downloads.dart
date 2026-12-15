@@ -572,6 +572,9 @@ extension _Downloads on _OniOnDlpState {
         ),
         actions: [
           TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.onSurface,
+            ),
             onPressed: () => Navigator.pop(context),
             child: const Text('Cancel'),
           ),

@@ -131,6 +131,9 @@ class _PreviewDialogState extends State<PreviewDialog> {
           label: Text(_copied ? 'Timestamp copied' : 'Copy timestamp'),
         ),
         TextButton(
+          style: TextButton.styleFrom(
+            foregroundColor: Theme.of(context).colorScheme.onSurface,
+          ),
           onPressed: () => Navigator.pop(context),
           child: const Text('Close'),
         ),

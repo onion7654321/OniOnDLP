@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:pub_semver/pub_semver.dart';
 
 const _repository = 'onion7654321/OniOnDLP';
@@ -8,6 +10,16 @@ const buildVersion = String.fromEnvironment('ONIONDLP_VERSION');
 const toolNames = ['yt-dlp', 'ffmpeg', 'ffprobe', 'deno'];
 
 typedef Release = ({Version version, Uri url});
+
+http.Client _updateClient() {
+  final path = Platform.environment['SSL_CERT_FILE'];
+  if (path != null && path.isNotEmpty && File(path).existsSync()) {
+    final context = SecurityContext(withTrustedRoots: true);
+    context.setTrustedCertificates(path);
+    return IOClient(HttpClient(context: context));
+  }
+  return http.Client();
+}
 
 Future<Object?> _github(
   http.Client client,
@@ -38,7 +50,7 @@ Uri _releasePage(String repository, String tag) => Uri(
 );
 
 Future<Release?> checkAppUpdate(Version current, {http.Client? client}) async {
-  final connection = client ?? http.Client();
+  final connection = client ?? _updateClient();
   try {
     final releases =
         await _github(connection, '/repos/$_repository/releases', pageSize: 30)
@@ -117,7 +129,7 @@ Future<Release> _toolRelease(http.Client client, String tool) async {
 }
 
 Future<Map<String, Release?>> checkToolUpdates({http.Client? client}) async {
-  final connection = client ?? http.Client();
+  final connection = client ?? _updateClient();
   try {
     return Map.fromEntries(
       await Future.wait([

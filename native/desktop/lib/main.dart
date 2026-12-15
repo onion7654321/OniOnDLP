@@ -331,6 +331,9 @@ class _OniOnDlpState extends State<OniOnDlp> {
             content: Text(message),
             actions: [
               TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.onSurface,
+                ),
                 onPressed: () => Navigator.pop(context, false),
                 child: const Text('No'),
               ),
