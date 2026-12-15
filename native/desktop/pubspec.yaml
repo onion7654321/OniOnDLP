@@ -1,0 +1,45 @@
+name: oniondlp
+description: OniOnDLP desktop media downloader.
+publish_to: none
+version: 0.2.0-dev.6+6
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  archive: ^4.7.1
+  crypto: ^3.0.8
+  file_selector: ^1.0.3
+  http: ^1.6.0
+  media_kit: ^1.2.6
+  media_kit_video: ^2.0.1
+  media_kit_libs_linux: ^1.2.1
+  media_kit_libs_windows_video: ^1.0.11
+  media_kit_libs_macos_video: ^1.1.4
+  path: ^1.9.1
+  pub_semver: ^2.2.0
+  url_launcher: ^6.3.2
+  webview_core: 1.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/header-light.png
+    - assets/header-dark.png
+    - assets/fonts/OFL.txt
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter-Regular.otf
+          weight: 400
+        - asset: assets/fonts/Inter-Medium.otf
+          weight: 500
+        - asset: assets/fonts/Inter-SemiBold.otf
+          weight: 600
