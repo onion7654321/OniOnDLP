@@ -1,3 +1,7 @@
+# OniOnDLP 0.1.1
+
+- Fix HTTPS certificate verification for app and tool updates, especially on macOS.
+
 # OniOnDLP 0.1
 
 - First public open-source release for Windows, Linux and macOS.
