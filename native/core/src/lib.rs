@@ -17,20 +17,50 @@ pub fn format_args(kind: &str, quality: u32) -> Result<Vec<String>, &'static str
     let mut args = Vec::new();
     if AUDIO_FORMATS.contains(&kind) {
         let codec = if kind == "ogg" { "vorbis" } else { kind };
-        args.extend(["-f", "bestaudio/best", "--extract-audio", "--audio-format", codec].map(String::from));
+        args.extend(
+            [
+                "-f",
+                "bestaudio/best",
+                "--extract-audio",
+                "--audio-format",
+                codec,
+            ]
+            .map(String::from),
+        );
         if !matches!(kind, "wav" | "flac") {
             args.extend(["--audio-quality".into(), format!("{quality}K")]);
         }
     } else if VIDEO_FORMATS.contains(&kind) {
-        let cap = if quality == 0 { String::new() } else { format!("[height<={quality}]") };
+        let cap = if quality == 0 {
+            String::new()
+        } else {
+            format!("[height<={quality}]")
+        };
         let selector = match kind {
             "webm" => format!("bv{cap}[ext=webm]+ba[ext=webm]/b{cap}[ext=webm]/bv{cap}+ba/b{cap}"),
             "mkv" => format!("bv{cap}+ba/b{cap}"),
             _ => format!("bv{cap}[ext=mp4]+ba[ext=m4a]/b{cap}[ext=mp4]/bv{cap}+ba/b{cap}"),
         };
-        let merge = match kind { "webm" => "webm/mkv", "mp4" => "mp4", _ => "mkv" };
-        args.extend(["-f".into(), selector, "--merge-output-format".into(), merge.into()]);
-        args.extend([if matches!(kind, "mp4" | "mkv") { "--remux-video" } else { "--recode-video" }.into(), kind.into()]);
+        let merge = match kind {
+            "webm" => "webm/mkv",
+            "mp4" => "mp4",
+            _ => "mkv",
+        };
+        args.extend([
+            "-f".into(),
+            selector,
+            "--merge-output-format".into(),
+            merge.into(),
+        ]);
+        args.extend([
+            if matches!(kind, "mp4" | "mkv") {
+                "--remux-video"
+            } else {
+                "--recode-video"
+            }
+            .into(),
+            kind.into(),
+        ]);
     } else {
         return Err("Unsupported output format");
     }
@@ -53,10 +83,26 @@ mod tests {
     fn format_parity() {
         assert_eq!(quality_choices("opus", &[]), vec![256, 192, 128]);
         assert_eq!(quality_choices("flac", &[]), vec![0]);
-        assert_eq!(quality_choices("mp4", &[2160, 1080, 720, 480, 360]), vec![2160, 1080, 720, 480]);
-        assert!(format_args("mp4", 720).unwrap().iter().any(|s| s.contains("[height<=720]")));
-        assert!(format_args("ogg", 192).unwrap().contains(&"vorbis".to_owned()));
-        assert!(!format_args("wav", 0).unwrap().contains(&"--audio-quality".to_owned()));
+        assert_eq!(
+            quality_choices("mp4", &[2160, 1080, 720, 480, 360]),
+            vec![2160, 1080, 720, 480]
+        );
+        assert!(
+            format_args("mp4", 720)
+                .unwrap()
+                .iter()
+                .any(|s| s.contains("[height<=720]"))
+        );
+        assert!(
+            format_args("ogg", 192)
+                .unwrap()
+                .contains(&"vorbis".to_owned())
+        );
+        assert!(
+            !format_args("wav", 0)
+                .unwrap()
+                .contains(&"--audio-quality".to_owned())
+        );
         assert!(format_args("exe", 0).is_err());
     }
 
@@ -67,3 +113,7 @@ mod tests {
         assert!(validate_url("--help").is_err());
     }
 }
+
+pub mod links;
+pub mod media;
+pub mod storage;

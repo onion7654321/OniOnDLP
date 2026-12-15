@@ -1,0 +1,67 @@
+name: Flutter desktop preview
+
+on:
+  push:
+    branches: [rewrite/flutter-rust]
+    paths: ['native/**', '.github/workflows/native.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_SUPPRESS_ANALYTICS: 'true'
+  DART_SUPPRESS_ANALYTICS: 'true'
+
+jobs:
+  desktop:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: Linux-x64
+            runner: ubuntu-22.04
+          - target: Windows-x64
+            runner: windows-2025
+          - target: macOS-arm64
+            runner: macos-15
+          - target: macOS-x64
+            runner: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
+      - name: Install Linux desktop headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libstdc++-12-dev
+      - name: Check Rust tests
+        run: cargo test --locked --manifest-path native/core/Cargo.toml
+      - name: Check Flutter
+        working-directory: native/desktop
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter analyze --no-pub
+          flutter test --no-pub
+      - name: Build desktop bundle
+        run: dart native/build.dart
+      - name: Archive Linux
+        if: runner.os == 'Linux'
+        run: tar -C native/desktop/build/linux/x64/release -czf OniOnDLP-${{ matrix.target }}.tar.gz bundle
+      - name: Archive Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -LiteralPath native/desktop/build/windows/x64/runner/Release -DestinationPath OniOnDLP-${{ matrix.target }}.zip
+      - name: Archive macOS
+        if: runner.os == 'macOS'
+        run: ditto -c -k --sequesterRsrc --keepParent native/desktop/build/macos/Build/Products/Release/OniOnDLP.app OniOnDLP-${{ matrix.target }}.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OniOnDLP-${{ matrix.target }}
+          path: OniOnDLP-${{ matrix.target }}.*
+          if-no-files-found: error
