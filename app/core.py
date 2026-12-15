@@ -10,6 +10,7 @@ import signal
 import subprocess
 import time
 import urllib.request
+from .tls import https_context
 import urllib.error
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
@@ -227,7 +228,7 @@ def readable_error(raw: str) -> str:
 
 def _fetch_release() -> dict:
     req = urllib.request.Request(RELEASE_API, headers=HEADERS)
-    with urllib.request.urlopen(req, timeout=20) as response:
+    with urllib.request.urlopen(req, timeout=20, context=https_context()) as response:
         return json.load(response)
 
 
@@ -260,7 +261,7 @@ def install_ytdlp(on_progress: Callable[[int], None] | None = None) -> str:
         if not sums:
             raise RuntimeError("Official SHA256 checksum not available.")
         req = urllib.request.Request(sums["browser_download_url"], headers=HEADERS)
-        with urllib.request.urlopen(req, timeout=20) as response:
+        with urllib.request.urlopen(req, timeout=20, context=https_context()) as response:
             data = response.read(100_000).decode()
         m = re.search(r"(?m)^([0-9a-fA-F]{64})\s+\*?" + re.escape(exe_name) + r"\s*$", data)
         if not m:
@@ -276,7 +277,7 @@ def install_ytdlp(on_progress: Callable[[int], None] | None = None) -> str:
         h = hashlib.sha256()
         loaded = 0
         total = int(asset.get("size") or 0)
-        with urllib.request.urlopen(req, timeout=60) as response, temp.open("wb") as dest:
+        with urllib.request.urlopen(req, timeout=60, context=https_context()) as response, temp.open("wb") as dest:
             while chunk := response.read(1024 * 1024):
                 dest.write(chunk)
                 h.update(chunk)
@@ -516,7 +517,7 @@ def check_app_update(manifest_url: str) -> dict | None:
         return check_github_app_update()
     if not manifest_url.startswith("https://"):
         raise RuntimeError("App update URL must use HTTPS.")
-    with urllib.request.urlopen(urllib.request.Request(manifest_url, headers=HEADERS), timeout=12) as response:
+    with urllib.request.urlopen(urllib.request.Request(manifest_url, headers=HEADERS), timeout=12, context=https_context()) as response:
         data = json.loads(response.read(100_000))
     from packaging.version import Version
     if Version(str(data["version"])) <= Version(__version__):
@@ -536,7 +537,7 @@ def check_github_app_update():
         raise ValueError("Invalid GitHub repository name.")
     endpoint = f"https://api.github.com/repos/{repo}/releases/latest"
     try:
-        with urllib.request.urlopen(urllib.request.Request(endpoint, headers=HEADERS), timeout=12) as response:
+        with urllib.request.urlopen(urllib.request.Request(endpoint, headers=HEADERS), timeout=12, context=https_context()) as response:
             release = json.loads(response.read(1_000_000))
     except urllib.error.HTTPError as exc:
         # No release yet is fine.
@@ -554,7 +555,7 @@ def check_github_app_update():
     if name not in assets or "SHA256SUMS.txt" not in assets:
         return None
     base = f"https://github.com/{repo}/releases/download/v{version}/"
-    with urllib.request.urlopen(urllib.request.Request(base + "SHA256SUMS.txt", headers=HEADERS), timeout=12) as response:
+    with urllib.request.urlopen(urllib.request.Request(base + "SHA256SUMS.txt", headers=HEADERS), timeout=12, context=https_context()) as response:
         checksums = response.read(100_000).decode("utf-8")
     for line in checksums.splitlines():
         fields = line.split(maxsplit=1)
@@ -572,7 +573,7 @@ def stage_app_update(update: dict) -> Path:
     h = hashlib.sha256()
     size = 0
     try:
-        with urllib.request.urlopen(urllib.request.Request(update["url"], headers=HEADERS), timeout=60) as response, temp.open("wb") as dst:
+        with urllib.request.urlopen(urllib.request.Request(update["url"], headers=HEADERS), timeout=60, context=https_context()) as response, temp.open("wb") as dst:
             while chunk := response.read(1024 * 1024):
                 size += len(chunk)
                 if size > 500 * 1024 * 1024:

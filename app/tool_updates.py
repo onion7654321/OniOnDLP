@@ -12,6 +12,7 @@ import re
 import subprocess
 import tempfile
 import urllib.request
+from .tls import https_context
 import zipfile
 from pathlib import Path
 
@@ -26,7 +27,7 @@ FFMPEG_API = 'https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest'
 
 
 def _get_json(url: str) -> dict:
-    with urllib.request.urlopen(urllib.request.Request(url, headers=HEADERS), timeout=16) as response:
+    with urllib.request.urlopen(urllib.request.Request(url, headers=HEADERS), timeout=16, context=https_context()) as response:
         return json.load(response)
 
 
@@ -111,7 +112,7 @@ def _expected_sha(release: dict, asset_name: str) -> str:
     url = checksum_asset.get('browser_download_url', '')
     if not url.startswith('https://github.com/'):
         raise RuntimeError('Published checksum unavailable; update cancelled.')
-    with urllib.request.urlopen(urllib.request.Request(url, headers=HEADERS), timeout=20) as response:
+    with urllib.request.urlopen(urllib.request.Request(url, headers=HEADERS), timeout=20, context=https_context()) as response:
         content = response.read(200_000).decode('utf-8', errors='replace')
     match = re.search(r'(?m)^([0-9a-fA-F]{64})\s+\*?' + re.escape(asset_name) + r'\s*$', content)
     if not match:
@@ -139,7 +140,7 @@ def install_tool(info: dict) -> str:
         archive = Path(td) / 'payload.zip'
         h = hashlib.sha256()
         size = 0
-        with urllib.request.urlopen(urllib.request.Request(source, headers=HEADERS), timeout=90) as resp, archive.open('wb') as fp:
+        with urllib.request.urlopen(urllib.request.Request(source, headers=HEADERS), timeout=90, context=https_context()) as resp, archive.open('wb') as fp:
             while block := resp.read(1024 * 1024):
                 size += len(block)
                 if size > limit:

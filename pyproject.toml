@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Desktop media downloader"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
-dependencies = ["flet[desktop]==1.0.5", "flet-video==1.0.5", "packaging>=24.2,<27"]
+dependencies = ["flet[desktop]==1.0.5", "flet-video==1.0.5", "packaging>=24.2,<27", "certifi>=2025.1.31"]
 
 [project.optional-dependencies]
 build = ["pyinstaller>=6,<7"]
