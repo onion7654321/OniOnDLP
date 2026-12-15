@@ -119,11 +119,7 @@ class _PreviewDialogState extends State<PreviewDialog> {
     });
     try {
       await player.open(
-        Media(
-          source.uri.toString(),
-          httpHeaders: source.headers,
-          start: position,
-        ),
+        Media(source.uri.toString(), httpHeaders: source.headers),
         play: false,
       );
       if (!mounted) return;
@@ -134,6 +130,14 @@ class _PreviewDialogState extends State<PreviewDialog> {
       final audio = source.audio;
       if (audio != null) {
         await player.setAudioTrack(AudioTrack.uri(audio.toString()));
+      }
+      final platform = player.platform;
+      if (mounted &&
+          position != null &&
+          platform is NativePlayer &&
+          await platform.getProperty('seekable') == 'yes' &&
+          mounted) {
+        await player.seek(position);
       }
       if (mounted && play) await player.play();
     } finally {
