@@ -31,6 +31,7 @@ class _PreviewDialogState extends State<PreviewDialog> {
   Player? _player;
   VideoController? _video;
   StreamSubscription<String>? _errors;
+  StreamSubscription<Duration>? _start;
   Duration? _scrubPosition;
   String? _error;
   bool _copied = false;
@@ -47,9 +48,17 @@ class _PreviewDialogState extends State<PreviewDialog> {
     try {
       MediaKit.ensureInitialized();
       final player = _player = Player();
-      _errors = player.stream.error.listen((message) {
-        if (mounted) setState(() => _error = 'Could not play this preview.');
+      _errors = player.stream.error.listen((_) {
+        if (mounted && player.state.position == Duration.zero) {
+          setState(() => _error = 'Could not play this preview.');
+        }
       });
+      _start = player.stream.position
+          .where((position) => position > Duration.zero)
+          .take(1)
+          .listen((_) {
+            if (mounted && _error != null) setState(() => _error = null);
+          });
       setState(() => _video = VideoController(player));
       await player.open(
         Media(widget.uri.toString(), httpHeaders: widget.headers),
@@ -66,6 +75,7 @@ class _PreviewDialogState extends State<PreviewDialog> {
   @override
   void dispose() {
     unawaited(_errors?.cancel());
+    unawaited(_start?.cancel());
     unawaited(_player?.dispose());
     super.dispose();
   }
