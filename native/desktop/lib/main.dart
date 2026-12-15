@@ -15,6 +15,7 @@ import 'preview.dart';
 import 'queue.dart';
 import 'tool_download.dart';
 import 'updates.dart';
+import 'youtube_preview.dart';
 
 part 'downloads.dart';
 part 'preferences.dart';
@@ -258,6 +259,18 @@ class _OniOnDlpState extends State<OniOnDlp> {
   Future<void> _openPreview(BuildContext context, MediaItem item) async {
     final file = _existing(item.files);
     final source = item.preview;
+    final youtubeId = item.youtubeId;
+    if (file == null && youtubeId != null) {
+      final useDirectPreview = await showDialog<bool>(
+        context: context,
+        builder: (context) => YouTubePreviewDialog(
+          title: item.displayName,
+          videoId: youtubeId,
+          canUseDirectPreview: PreviewSource.fromMetadata(source) != null,
+        ),
+      );
+      if (!context.mounted || useDirectPreview != true) return;
+    }
     final initial = file == null
         ? PreviewSource.fromMetadata(source)
         : PreviewSource(Uri.file(file));

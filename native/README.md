@@ -6,7 +6,7 @@ Downloads are available for YouTube, X, Facebook, SoundCloud audio, and Niconico
 
 ## Build
 
-Install Flutter 3.50.3 and stable Rust. Build on the intended desktop operating system. Windows needs Visual Studio C++ desktop tooling, macOS needs Xcode, and Linux needs CMake, Ninja, Clang, pkg-config, GTK 3 development headers, and libmpv development headers.
+Install Flutter 3.50.3 and stable Rust. Build on the intended desktop operating system. Windows needs Visual Studio C++ desktop tooling, macOS needs Xcode, and Linux needs CMake, Ninja, Clang, pkg-config, GTK 3, libmpv, and WebKitGTK 4.1 development headers.
 
 Run from the repository root:
 
@@ -30,7 +30,7 @@ In Flutter development mode, set `ONIONDLP_CORE` to the absolute path of the bui
 
 ## Preview and updates
 
-Enable **Settings → Downloads → Video preview**. Open a preview from a media card to adjust volume and playback speed or switch between available resolutions. Use **Copy timestamp** to copy the current playback time in HH:MM:SS.
+Enable **Settings → Downloads → Video preview**. YouTube links use the embedded YouTube player, including its volume, speed, and quality controls. Windows uses the WebView2 runtime, and Linux uses WebKitGTK 4.1. Other sources and downloaded files use the local player. Use **Copy timestamp** to copy the current playback time in HH:MM:SS.
 
 After startup, OniOnDLP checks published versions for the app, yt-dlp, FFmpeg, FFprobe, and Deno. Tool packages with a published SHA-256 digest are downloaded and prepared in the background. Click **Update** next to **Downloads** to activate the prepared tools. FFmpeg and FFprobe are installed together. Tool packages are stored in OniOnDLP's data folder. Existing downloads can continue using the tool paths they opened with.
 

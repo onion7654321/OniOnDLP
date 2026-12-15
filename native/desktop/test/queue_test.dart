@@ -22,4 +22,19 @@ void main() {
     expect(() => readTime('1:70'), throwsFormatException);
     expect(() => readTime('-1'), throwsFormatException);
   });
+
+  test('YouTube previews accept normal video URLs and ignore playlist IDs', () {
+    String? id(String url) => MediaItem({
+      'url': url,
+      'source': 'YouTube',
+      'mode': 'video',
+      'enabled': true,
+    }, false).youtubeId;
+
+    expect(id('https://www.youtube.com/watch?v=abcdefghijk'), 'abcdefghijk');
+    expect(id('https://youtu.be/abc-def_ijk'), 'abc-def_ijk');
+    expect(id('https://www.youtube.com/shorts/abcdefghijk'), 'abcdefghijk');
+    expect(id('https://www.youtube.com/playlist?list=abcdefghijk'), isNull);
+    expect(id('https://www.youtube.com/watch?v=bad'), isNull);
+  });
 }

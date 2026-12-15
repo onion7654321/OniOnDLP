@@ -1,5 +1,9 @@
 part of 'main.dart';
 
+const _pasteHint =
+    'Paste links, one per line or separated by commas or spaces.\n'
+    'Supported sites: $supportedSites.';
+
 extension _Downloads on _OniOnDlpState {
   Widget _downloadsView(BuildContext context) {
     final counts = <String, int>{};
@@ -69,8 +73,8 @@ extension _Downloads on _OniOnDlpState {
                     textAlignVertical: TextAlignVertical.top,
                     onChanged: _linksChanged,
                     decoration: const InputDecoration(
-                      hintText:
-                          'Paste one per line, or separate with commas or spaces',
+                      hintText: _pasteHint,
+                      hintMaxLines: 4,
                       border: InputBorder.none,
                       contentPadding: EdgeInsets.all(12),
                     ),
@@ -175,7 +179,10 @@ extension _Downloads on _OniOnDlpState {
             maxLines: null,
             textAlignVertical: TextAlignVertical.top,
             onChanged: _linksChanged,
-            decoration: const InputDecoration(hintText: 'Paste links here'),
+            decoration: const InputDecoration(
+              hintText: _pasteHint,
+              hintMaxLines: 4,
+            ),
           ),
         ),
         actions: [
@@ -291,6 +298,7 @@ extension _Downloads on _OniOnDlpState {
       child: DropdownButtonFormField<String>(
         key: ValueKey(format),
         initialValue: format,
+        style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 13),
         decoration: const InputDecoration(
           contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         ),
@@ -392,7 +400,9 @@ extension _Downloads on _OniOnDlpState {
                 errorBuilder: (_, _, _) => placeholder,
               ),
             if (_queue.settings['video_preview'] == true &&
-                (existing != null || item.preview != null))
+                (existing != null ||
+                    item.preview != null ||
+                    item.youtubeId != null))
               Center(
                 child: IconButton.filled(
                   tooltip: 'Open preview',

@@ -8,6 +8,7 @@ import 'core.dart';
 const videoFormats = ['mp4', 'mkv', 'webm', 'mov', 'avi'];
 const audioFormats = ['mp3', 'm4a', 'aac', 'opus', 'ogg', 'wav', 'flac'];
 const formats = [...videoFormats, ...audioFormats];
+const supportedSites = 'YouTube, Niconico, Facebook, X (Twitter), SoundCloud';
 
 List<int> qualities(String format, [List<int> resolutions = const []]) {
   if (format == 'wav' || format == 'flac') return [0];
@@ -61,6 +62,24 @@ class MediaItem {
   final String url;
   final String source;
   final bool enabled;
+  String? get youtubeId {
+    if (source != 'YouTube') return null;
+    final uri = Uri.tryParse(url);
+    if (uri == null) return null;
+    final parts = uri.pathSegments;
+    final id = switch (parts) {
+      [final id] when uri.host == 'youtu.be' => id,
+      [final kind, final id]
+          when ['shorts', 'live', 'embed', 'v'].contains(kind) =>
+        id,
+      ['watch'] => uri.queryParameters['v'],
+      _ => null,
+    };
+    return id != null && RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(id)
+        ? id
+        : null;
+  }
+
   final id = _id();
   String mode;
   String status;
@@ -181,8 +200,7 @@ class DownloadQueue extends ChangeNotifier {
         notice = 'Showing the first 80 links.';
         hasError = true;
       } else if (text.trim().isNotEmpty && enabled.isEmpty) {
-        notice =
-            'No downloadable links. Supported: YouTube, Niconico, Facebook, X, SoundCloud.';
+        notice = 'No downloadable links. Supported: $supportedSites.';
         hasError = true;
       } else if (!hasWork) {
         notice = 'Ready';
@@ -321,9 +339,15 @@ class DownloadQueue extends ChangeNotifier {
         onEvent: (event) {
           switch (event['event']) {
             case 'progress':
+              final previousPercent = (item.progress * 100).round();
+              final previousStatus = item.status;
               item.progress = (event['progress'] as num).toDouble();
               if (item.control == null) {
                 item.status = (event['status'] as String?) ?? 'Downloading';
+              }
+              if (previousStatus == item.status &&
+                  previousPercent == (item.progress * 100).round()) {
+                return;
               }
             case 'folder':
               item.outputFolder = event['folder'] as String;

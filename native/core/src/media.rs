@@ -138,9 +138,21 @@ fn command(settings: &Value) -> Result<Command> {
         .ok_or("yt-dlp not found. Set the tools folder in Settings.")?;
     let mut command = Command::new(tool);
     command
-        .args(["--ignore-config", "--encoding", "utf-8", "--no-color"])
+        .args([
+            "--ignore-config",
+            "--encoding",
+            "utf-8",
+            "--no-color",
+            "--socket-timeout",
+            "15",
+            "--extractor-retries",
+            "1",
+        ])
         .env("PYTHONIOENCODING", "utf-8")
         .stdin(Stdio::null());
+    if env::var_os("SSL_CERT_FILE").is_some_and(|path| Path::new(&path).is_file()) {
+        command.args(["--compat-options", "no-certifi"]);
+    }
     if let Some(deno) = resolve_tool("deno", settings) {
         command
             .arg("--js-runtimes")
@@ -188,6 +200,7 @@ fn tool_version(name: &str, path: &Path) -> Option<String> {
         command,
         &controls,
         Some(Duration::from_secs(4)),
+        None,
         |stdout, line| {
             if stdout && first_line.is_none() && !line.trim().is_empty() {
                 first_line = Some(line.trim().chars().take(256).collect());
@@ -250,6 +263,7 @@ fn run(
     mut command: Command,
     controls: &Receiver<String>,
     timeout: Option<Duration>,
+    mut startup_timeout: Option<Duration>,
     mut consume: impl FnMut(bool, String) -> Option<&'static str>,
 ) -> Result<(bool, Option<&'static str>)> {
     let mut child = command
@@ -298,8 +312,14 @@ fn run(
         if timeout.is_some_and(|value| start.elapsed() >= value) {
             break Ok((false, Some("Limited")));
         }
+        if startup_timeout.is_some_and(|limit| start.elapsed() >= limit) {
+            break Ok((false, Some("Timed out")));
+        }
         match receiver.recv_timeout(Duration::from_millis(75)) {
             Ok((stdout, line)) => {
+                if line.starts_with(PROGRESS) || line.starts_with(FILE) {
+                    startup_timeout = None;
+                }
                 if let Some(status) = consume(stdout, line) {
                     break Ok((false, Some(status)));
                 }
@@ -343,6 +363,7 @@ pub fn probe(raw: &str, settings: &Value, controls: &Receiver<String>) -> Result
         cmd,
         controls,
         Some(Duration::from_secs(90)),
+        None,
         |stdout, line| {
             if stdout {
                 if output.len().saturating_add(line.len()) > 16 * 1024 * 1024 {
@@ -725,6 +746,14 @@ pub fn download(
     .arg("--print")
     .arg(format!("after_move:{FILE}%(filepath)j"))
     .args(format);
+    if link.source == "Niconico" && job.mode != "stream" && job.start.is_none() && job.end.is_none()
+    {
+        cmd.args([
+            "--downloader",
+            "m3u8:native",
+            "--abort-on-unavailable-fragments",
+        ]);
+    }
     if job.mode == "playlist" {
         cmd.args(["--yes-playlist", "--no-abort-on-error"]);
         let max_items = storage::count(settings, "playlist_max_videos");
@@ -759,37 +788,43 @@ pub fn download(
                 .saturating_mul(60),
         )
     });
-    let outcome = run(cmd, controls, timeout, |_, line| {
-        if let Some(progress) = line.strip_prefix(PROGRESS) {
-            if let Some((percent, size)) = progress.split_once('|') {
-                if max_bytes != 0
-                    && size
-                        .trim()
-                        .parse::<u64>()
-                        .is_ok_and(|size| size > max_bytes)
-                {
-                    return Some("Too large");
+    let outcome = run(
+        cmd,
+        controls,
+        timeout,
+        (job.start.is_none() && job.end.is_none()).then_some(Duration::from_secs(150)),
+        |_, line| {
+            if let Some(progress) = line.strip_prefix(PROGRESS) {
+                if let Some((percent, size)) = progress.split_once('|') {
+                    if max_bytes != 0
+                        && size
+                            .trim()
+                            .parse::<u64>()
+                            .is_ok_and(|size| size > max_bytes)
+                    {
+                        return Some("Too large");
+                    }
+                    if let Ok(percent) = percent.trim().trim_end_matches('%').parse::<f64>()
+                        && percent.is_finite()
+                    {
+                        emit(
+                            json!({"event":"progress", "progress":(percent / 100.0).clamp(0.0, 0.99)}),
+                        );
+                    }
                 }
-                if let Ok(percent) = percent.trim().trim_end_matches('%').parse::<f64>()
-                    && percent.is_finite()
+            } else if let Some(file) = line.strip_prefix(FILE) {
+                if let Ok(path) = serde_json::from_str::<PathBuf>(file.trim())
+                    && !files.contains(&path)
                 {
-                    emit(
-                        json!({"event":"progress", "progress":(percent / 100.0).clamp(0.0, 0.99)}),
-                    );
+                    files.push(path);
                 }
+                emit(json!({"event":"progress", "progress":0.99, "status":"Processing..."}));
+            } else {
+                add_log(&mut log, line);
             }
-        } else if let Some(file) = line.strip_prefix(FILE) {
-            if let Ok(path) = serde_json::from_str::<PathBuf>(file.trim())
-                && !files.contains(&path)
-            {
-                files.push(path);
-            }
-            emit(json!({"event":"progress", "progress":0.99, "status":"Processing..."}));
-        } else {
-            add_log(&mut log, line);
-        }
-        None
-    });
+            None
+        },
+    );
     let valid_file = |path: &Path| {
         path.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
             && path
@@ -806,6 +841,12 @@ pub fn download(
             result("Failed", "Maximum download size exceeded.", &files, &log)
         }
         Ok((_, Some("Limited"))) => result("Limited", "Stream time limit reached.", &files, &log),
+        Ok((_, Some("Timed out"))) => result(
+            "Failed",
+            "The download did not start in time. Retry the download.",
+            &files,
+            &log,
+        ),
         Ok((_, Some(status))) => result(status, "", &files, &log),
         Ok((false, _)) => result(
             "Failed",
