@@ -215,11 +215,6 @@ extension _Downloads on _OniOnDlpState {
                 selected: _batchAll,
                 onSelected: (_) => _update(() => _batchAll = true),
               ),
-              FilterChip(
-                label: const Text('Open folder when done'),
-                selected: _openOnFinish,
-                onSelected: (value) => _update(() => _openOnFinish = value),
-              ),
             ],
           ),
           if (_batchAll) ...[

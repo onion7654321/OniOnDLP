@@ -30,4 +30,6 @@ In Flutter development mode, set `ONIONDLP_CORE` to the absolute path of the bui
 
 ## Preview differences
 
+Use **Settings → App updates → Check for updates** to check published OniOnDLP releases and open a newer release in your browser.
+
 Preview playback opens in the system handler. Filename editing sets the next output name. In-app video playback with current-position timestamp copying, renaming existing downloaded files, automatic tool and app updates, and shutdown on completion are pending.

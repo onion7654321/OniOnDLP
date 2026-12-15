@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
@@ -7,10 +8,12 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import 'package:pub_semver/pub_semver.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'core.dart';
 import 'queue.dart';
+import 'updates.dart';
 
 part 'downloads.dart';
 part 'preferences.dart';
@@ -43,7 +46,6 @@ class _OniOnDlpState extends State<OniOnDlp> {
   bool _linksCollapsed = false;
   bool _options = false;
   bool _batchAll = false;
-  bool _openOnFinish = false;
   String _batchFormat = 'mp3';
   int _batchQuality = 320;
   List<Fields>? _history;
@@ -52,8 +54,7 @@ class _OniOnDlpState extends State<OniOnDlp> {
   int _historyRevision = 0;
   Future<void> _settingsWrite = Future.value();
   bool _hadWork = false;
-  final _finishedFolders = <String>{};
-  final _seenCompletions = <String>{};
+  bool _checkingForUpdates = false;
 
   bool get _dark => _queue.settings['theme'] == 'dark';
   Color get _card => _dark ? const Color(0xff22262d) : Colors.white;
@@ -87,18 +88,8 @@ class _OniOnDlpState extends State<OniOnDlp> {
   void _queueChanged() {
     if (!mounted) return;
     final work = _queue.hasWork;
-    for (final item in _queue.items) {
-      if (item.status == 'Completed' &&
-          _seenCompletions.add(item.job!['id'] as String)) {
-        _finishedFolders.add(item.outputFolder);
-      }
-    }
-    if (_hadWork && !work) {
-      if (_tab == 1) unawaited(_loadHistory());
-      if (_openOnFinish && _finishedFolders.isNotEmpty) {
-        unawaited(_openPath(_finishedFolders.last, directory: true));
-      }
-      _finishedFolders.clear();
+    if (_hadWork && !work && _tab == 1) {
+      unawaited(_loadHistory());
     }
     _hadWork = work;
     setState(() {});

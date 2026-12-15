@@ -188,6 +188,52 @@ extension _Preferences on _OniOnDlpState {
     }
   }
 
+  Future<void> _checkForUpdates(BuildContext context) async {
+    if (_checkingForUpdates) return;
+    _update(() => _checkingForUpdates = true);
+    try {
+      final manifest = jsonDecode(await rootBundle.loadString('version.json'));
+      final current = Version.parse((manifest as Map)['version'] as String);
+      final available = await checkAppUpdate(current);
+      if (!mounted || !context.mounted) return;
+      if (available == null) {
+        _queue.report('No newer published release found.');
+        return;
+      }
+      final openRelease = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Update available'),
+          content: Text(
+            'OniOnDLP ${available.version} is available. You are running $current.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Close'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('View release'),
+            ),
+          ],
+        ),
+      );
+      if (openRelease == true &&
+          mounted &&
+          !await launchUrl(
+            available.url,
+            mode: LaunchMode.externalApplication,
+          )) {
+        _queue.report('Could not open the release page.', error: true);
+      }
+    } catch (error) {
+      if (mounted) _queue.report('Update check failed. $error', error: true);
+    } finally {
+      if (mounted) _update(() => _checkingForUpdates = false);
+    }
+  }
+
   Widget _settingsView(BuildContext context) {
     final settings = _queue.settings;
     if (settings.isEmpty) {
@@ -313,6 +359,25 @@ extension _Preferences on _OniOnDlpState {
               ],
             ],
           ),
+        ),
+        const SizedBox(height: 12),
+        _box(
+          Row(
+            children: [
+              _label('APP UPDATES'),
+              const Spacer(),
+              TextButton.icon(
+                onPressed: _checkingForUpdates
+                    ? null
+                    : () => _checkForUpdates(context),
+                icon: const Icon(Icons.system_update_alt),
+                label: Text(
+                  _checkingForUpdates ? 'Checking…' : 'Check for updates',
+                ),
+              ),
+            ],
+          ),
+          padding: 12,
         ),
         const SizedBox(height: 12),
         _box(
