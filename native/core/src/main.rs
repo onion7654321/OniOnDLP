@@ -24,6 +24,7 @@ fn dispatch(request: Value, controls: mpsc::Receiver<String>) -> storage::Result
         "settings" => settings,
         "save_settings" => storage::save_settings(&request["settings"])?,
         "tools" => media::tool_status(&settings),
+        "tool_versions" => media::tool_versions(&settings),
         "links" => json!(links::extract(field("text")?)),
         "probe" => media::probe(field("url")?, &settings, &controls)?,
         "download" => media::download(

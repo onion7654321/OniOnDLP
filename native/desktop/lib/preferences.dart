@@ -188,50 +188,62 @@ extension _Preferences on _OniOnDlpState {
     }
   }
 
-  Future<void> _checkForUpdates(BuildContext context) async {
-    if (_checkingForUpdates) return;
-    _update(() => _checkingForUpdates = true);
-    try {
-      final manifest = jsonDecode(await rootBundle.loadString('version.json'));
-      final current = Version.parse((manifest as Map)['version'] as String);
-      final available = await checkAppUpdate(current);
-      if (!mounted || !context.mounted) return;
-      if (available == null) {
-        _queue.report('No newer published release found.');
-        return;
-      }
-      final openRelease = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Update available'),
-          content: Text(
-            'OniOnDLP ${available.version} is available. You are running $current.',
+  Widget _settingSwitch(String label, bool value, ValueChanged<bool> change) {
+    return MergeSemantics(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label),
+          const SizedBox(width: 12),
+          Switch(value: value, onChanged: change),
+        ],
+      ),
+    );
+  }
+
+  Widget _toolRow(String name) {
+    final item = _tools?[name] as Map?;
+    final path = item?['path'] as String?;
+    final installed = _installedToolVersion(name);
+    final latest = _latestTool(name);
+    final update = _toolHasUpdate(name);
+    final detail = switch ((path, installed, latest)) {
+      (null, _, _) => 'Not found',
+      (_, null, _) => 'Installed version unavailable',
+      (_, _, null) =>
+        _checkingForUpdates ? 'Checking…' : 'Update check unavailable',
+      (_, final local?, final online?) =>
+        update
+            ? '$local installed · ${online.version} available'
+            : '$local installed',
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(width: 75, child: Text(name)),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(detail, style: TextStyle(fontSize: 12, color: _muted)),
+                if (path != null)
+                  SelectableText(
+                    path,
+                    style: TextStyle(fontSize: 12, color: _muted),
+                  ),
+              ],
+            ),
           ),
-          actions: [
+          if (latest != null && (update || path == null))
             TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Close'),
+              onPressed: () => _openRelease(latest.url),
+              child: Text(update ? 'View update' : 'Get tool'),
             ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('View release'),
-            ),
-          ],
-        ),
-      );
-      if (openRelease == true &&
-          mounted &&
-          !await launchUrl(
-            available.url,
-            mode: LaunchMode.externalApplication,
-          )) {
-        _queue.report('Could not open the release page.', error: true);
-      }
-    } catch (error) {
-      if (mounted) _queue.report('Update check failed. $error', error: true);
-    } finally {
-      if (mounted) _update(() => _checkingForUpdates = false);
-    }
+        ],
+      ),
+    );
   }
 
   Widget _settingsView(BuildContext context) {
@@ -276,18 +288,19 @@ extension _Preferences on _OniOnDlpState {
               _label('DOWNLOADS'),
               const SizedBox(height: 12),
               _pathSetting('Download folder', 'download_dir'),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Ask for a folder before downloading'),
-                value: settings['ask_folder'] == true,
-                onChanged: (value) => _save({'ask_folder': value}),
+              const SizedBox(height: 12),
+              _settingSwitch(
+                'Ask for a folder before downloading',
+                settings['ask_folder'] == true,
+                (value) => _save({'ask_folder': value}),
               ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Video preview'),
-                value: settings['video_preview'] == true,
-                onChanged: (value) => _save({'video_preview': value}),
+              const SizedBox(height: 8),
+              _settingSwitch(
+                'Video preview',
+                settings['video_preview'] == true,
+                (value) => _save({'video_preview': value}),
               ),
+              const SizedBox(height: 16),
               Wrap(
                 spacing: 12,
                 runSpacing: 12,
@@ -320,8 +333,8 @@ extension _Preferences on _OniOnDlpState {
                   _label('TOOLS'),
                   const Spacer(),
                   IconButton(
-                    tooltip: 'Refresh tools',
-                    onPressed: _loadTools,
+                    tooltip: 'Check for updates',
+                    onPressed: _checkingForUpdates ? null : _checkForUpdates,
                     icon: const Icon(Icons.refresh),
                   ),
                 ],
@@ -331,53 +344,42 @@ extension _Preferences on _OniOnDlpState {
               _pathSetting('FFmpeg folder', 'ffmpeg_dir', refresh: true),
               const SizedBox(height: 8),
               _pathSetting('Deno folder', 'deno_dir', refresh: true),
-              if (_tools != null) ...[
-                const SizedBox(height: 12),
-                for (final tool in _tools!.entries)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      children: [
-                        Icon(
-                          tool.value == null
-                              ? Icons.info_outline
-                              : Icons.check_circle_outline,
-                          color: tool.value == null ? _muted : success,
-                          size: 16,
-                        ),
-                        const SizedBox(width: 8),
-                        SizedBox(width: 75, child: Text(tool.key)),
-                        Expanded(
-                          child: SelectableText(
-                            tool.value as String? ?? 'Not found',
-                            style: TextStyle(color: _muted, fontSize: 12),
-                          ),
-                        ),
-                      ],
+              const SizedBox(height: 12),
+              if (_tools != null)
+                for (final name in toolNames) _toolRow(name)
+              else
+                Text(
+                  _checkingForUpdates
+                      ? 'Checking tools…'
+                      : 'Tool details unavailable.',
+                  style: TextStyle(fontSize: 12, color: _muted),
+                ),
+              const Divider(height: 24),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'OniOnDLP ${buildVersion.isEmpty ? 'development build' : buildVersion}',
                     ),
                   ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        _box(
-          Row(
-            children: [
-              _label('APP UPDATES'),
-              const Spacer(),
-              TextButton.icon(
-                onPressed: _checkingForUpdates
-                    ? null
-                    : () => _checkForUpdates(context),
-                icon: const Icon(Icons.system_update_alt),
-                label: Text(
-                  _checkingForUpdates ? 'Checking…' : 'Check for updates',
-                ),
+                  if (_appUpdate case final update?)
+                    TextButton(
+                      onPressed: () => _openRelease(update.url),
+                      child: Text('View ${update.version} release'),
+                    )
+                  else if (buildVersion.isNotEmpty)
+                    Text(
+                      _checkingForUpdates
+                          ? 'Checking…'
+                          : _appCheckFailed
+                          ? 'Update check unavailable'
+                          : 'No newer release',
+                      style: TextStyle(fontSize: 12, color: _muted),
+                    ),
+                ],
               ),
             ],
           ),
-          padding: 12,
         ),
         const SizedBox(height: 12),
         _box(
@@ -385,11 +387,11 @@ extension _Preferences on _OniOnDlpState {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _label('COOKIES'),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Use browser cookies'),
-                value: settings['use_browser_cookies'] == true,
-                onChanged: (value) => _save({'use_browser_cookies': value}),
+              const SizedBox(height: 8),
+              _settingSwitch(
+                'Use browser cookies',
+                settings['use_browser_cookies'] == true,
+                (value) => _save({'use_browser_cookies': value}),
               ),
               if (settings['use_browser_cookies'] == true)
                 SizedBox(
@@ -437,7 +439,7 @@ extension _Preferences on _OniOnDlpState {
     final value = _queue.settings[key] as String? ?? '';
     Future<void> save(String value) async {
       await _save({key: value.trim()});
-      if (refresh && mounted) await _loadTools();
+      if (refresh && mounted) await _checkForUpdates();
     }
 
     return Row(

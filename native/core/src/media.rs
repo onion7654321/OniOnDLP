@@ -150,6 +150,11 @@ fn command(settings: &Value) -> Result<Command> {
             command.args(["--cookies-from-browser", browser]);
         }
     }
+    configure_child(&mut command);
+    Ok(command)
+}
+
+fn configure_child(command: &mut Command) {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -160,7 +165,54 @@ fn command(settings: &Value) -> Result<Command> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
-    Ok(command)
+}
+
+fn tool_version(name: &str, path: &Path) -> Option<String> {
+    let mut command = Command::new(path);
+    command
+        .arg(if matches!(name, "ffmpeg" | "ffprobe") {
+            "-version"
+        } else {
+            "--version"
+        })
+        .stdin(Stdio::null());
+    configure_child(&mut command);
+    let (_sender, controls) = mpsc::channel();
+    let mut first_line = None;
+    let finished = run(
+        command,
+        &controls,
+        Some(Duration::from_secs(4)),
+        |stdout, line| {
+            if stdout && first_line.is_none() && !line.trim().is_empty() {
+                first_line = Some(line.trim().chars().take(256).collect());
+            }
+            None
+        },
+    )
+    .ok()?;
+    if finished.0 { first_line } else { None }
+}
+
+pub fn tool_versions(settings: &Value) -> Value {
+    thread::scope(|scope| {
+        let tasks = ["yt-dlp", "ffmpeg", "ffprobe", "deno"].map(|name| {
+            (
+                name,
+                scope.spawn(move || {
+                    let path = resolve_tool(name, settings);
+                    let version = path.as_deref().and_then(|path| tool_version(name, path));
+                    json!({"path": path, "version": version})
+                }),
+            )
+        });
+        Value::Object(
+            tasks
+                .into_iter()
+                .map(|(name, task)| (name.to_owned(), task.join().unwrap_or(Value::Null)))
+                .collect(),
+        )
+    })
 }
 
 fn terminate(child: &mut Child) {
@@ -340,35 +392,83 @@ pub fn probe(raw: &str, settings: &Value, controls: &Receiver<String>) -> Result
     resolutions.sort_unstable_by(|a, b| b.cmp(a));
     resolutions.dedup();
     resolutions.truncate(4);
-    let playback = info["formats"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|f| {
-            matches!(f["ext"].as_str(), Some("mp4" | "webm"))
-                && f["vcodec"].as_str().is_some_and(|codec| codec != "none")
-                && f["acodec"].as_str().is_some_and(|codec| codec != "none")
-                && f["url"]
-                    .as_str()
-                    .is_some_and(|url| crate::validate_url(url).is_ok())
-        })
-        .max_by_key(|f| {
-            let height = f["height"].as_u64().unwrap_or_default();
-            (
-                f["ext"] == "mp4",
-                (1..=720).contains(&height),
-                height.min(720),
-            )
-        })
-        .and_then(|f| f["url"].as_str())
-        .unwrap_or_default();
     Ok(json!({
         "title": info["title"].as_str().unwrap_or(if is_playlist { "Playlist" } else { "Untitled video" }),
         "channel": info["channel"].as_str().or_else(|| info["uploader"].as_str()).unwrap_or_default(),
         "thumbnail": info["thumbnail"].as_str().filter(|url| crate::validate_url(url).is_ok()),
-        "duration": info["duration"], "resolutions": resolutions, "playback_url": playback,
+        "duration": info["duration"], "resolutions": resolutions, "preview": preview_source(&info),
         "mode": if is_playlist { "playlist" } else if is_live { "stream" } else { "video" },
     }))
+}
+
+fn preview_url(format: &Value) -> Option<&str> {
+    if !matches!(
+        format["protocol"].as_str(),
+        None | Some("http" | "https" | "m3u8" | "m3u8_native")
+    ) {
+        return None;
+    }
+    let raw = format["url"].as_str()?;
+    let url = crate::validate_url(raw).ok()?;
+    (url.username().is_empty() && url.password().is_none()).then_some(raw)
+}
+
+fn codec_present(format: &Value, codec: &str) -> bool {
+    format[codec].as_str().is_some_and(|codec| codec != "none")
+}
+
+fn preview_source(info: &Value) -> Option<Value> {
+    let formats: Vec<_> = info["formats"]
+        .as_array()?
+        .iter()
+        .filter(|format| preview_url(format).is_some())
+        .collect();
+    let video_rank = |format: &&Value| {
+        let height = format["height"].as_u64().unwrap_or_default();
+        (
+            (1..=720).contains(&height),
+            height.min(720),
+            format["ext"] == "mp4",
+        )
+    };
+    let audio = formats
+        .iter()
+        .copied()
+        .filter(|format| !codec_present(format, "vcodec") && codec_present(format, "acodec"))
+        .max_by_key(|format| format["abr"].as_f64().unwrap_or_default() as u64);
+    let combined = formats
+        .iter()
+        .copied()
+        .filter(|format| codec_present(format, "vcodec") && codec_present(format, "acodec"))
+        .max_by_key(video_rank);
+    let video = formats
+        .iter()
+        .copied()
+        .filter(|format| codec_present(format, "vcodec") && !codec_present(format, "acodec"))
+        .max_by_key(video_rank);
+    let (media, extra_audio) = match (combined, video, audio) {
+        (Some(combined), _, _) => (combined, None),
+        (None, Some(video), audio) => (video, audio.and_then(preview_url)),
+        (None, None, Some(audio)) => (audio, None),
+        (None, None, None) => return None,
+    };
+    let mut headers = serde_json::Map::new();
+    for entry in [&info["http_headers"], &media["http_headers"]] {
+        if let Some(values) = entry.as_object() {
+            for (name, value) in values {
+                let name = name.to_ascii_lowercase();
+                if matches!(
+                    name.as_str(),
+                    "user-agent" | "referer" | "origin" | "accept" | "accept-language"
+                ) && let Some(value) = value.as_str()
+                    && !value.chars().any(char::is_control)
+                {
+                    headers.insert(name, json!(value));
+                }
+            }
+        }
+    }
+    Some(json!({"url": preview_url(media)?, "audio_url": extra_audio, "headers": headers}))
 }
 
 fn add_log(log: &mut VecDeque<String>, line: String) {
@@ -703,4 +803,25 @@ pub fn download(
         emit(json!({"event":"warning", "message": error.to_string()}));
     }
     Ok(completed)
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn falls_back_to_separate_video_and_audio_without_forwarding_cookies() {
+        let source = preview_source(&json!({
+            "formats": [
+                {"url":"https://example.org/video","vcodec":"avc1","acodec":"none","height":720},
+                {"url":"https://example.org/audio","vcodec":"none","acodec":"opus"},
+                {"url":"file:///local","vcodec":"avc1","acodec":"aac","height":720}
+            ],
+            "http_headers": {"User-Agent":"test player","Cookie":"session=test"}
+        }))
+        .unwrap();
+        assert_eq!(source["url"], "https://example.org/video");
+        assert_eq!(source["audio_url"], "https://example.org/audio");
+        assert_eq!(source["headers"], json!({"user-agent":"test player"}));
+    }
 }

@@ -179,7 +179,7 @@ extension _Downloads on _OniOnDlpState {
           ),
         ),
         actions: [
-          FilledButton(
+          TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('Done'),
           ),
@@ -392,11 +392,11 @@ extension _Downloads on _OniOnDlpState {
                 errorBuilder: (_, _, _) => placeholder,
               ),
             if (_queue.settings['video_preview'] == true &&
-                (existing != null || item.playback.isNotEmpty))
+                (existing != null || item.preview != null))
               Center(
                 child: IconButton.filled(
                   tooltip: 'Open preview',
-                  onPressed: () => _openPreview(item),
+                  onPressed: () => _openPreview(context, item),
                   icon: const Icon(Icons.play_arrow),
                 ),
               ),
@@ -575,7 +575,7 @@ extension _Downloads on _OniOnDlpState {
             onPressed: () => Navigator.pop(context),
             child: const Text('Cancel'),
           ),
-          FilledButton(
+          TextButton(
             onPressed: () => Navigator.pop(context, name),
             child: const Text('Save'),
           ),

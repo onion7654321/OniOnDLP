@@ -68,7 +68,7 @@ class MediaItem {
   String title = '';
   String channel = '';
   String thumbnail = '';
-  String playback = '';
+  Fields? preview;
   String error = '';
   String diagnostic = '';
   String filename = '';
@@ -108,7 +108,8 @@ class MediaItem {
     title = data['title'] as String;
     channel = data['channel'] as String;
     thumbnail = data['thumbnail'] as String? ?? '';
-    playback = data['playback_url'] as String;
+    final source = data['preview'];
+    preview = source is Map ? fields(source) : null;
     mode = data['mode'] as String;
     duration = (data['duration'] as num?)?.toInt();
     resolutions = (data['resolutions'] as List).cast<int>();

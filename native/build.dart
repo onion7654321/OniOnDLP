@@ -28,17 +28,29 @@ Future<void> main() async {
       : macos
       ? 'macos'
       : 'linux';
+  final manifest = await File.fromUri(desktop.resolve('pubspec.yaml'))
+      .readAsString();
+  final version = RegExp(
+    r'^version:\s*([^+\s]+)',
+    multiLine: true,
+  ).firstMatch(manifest)?.group(1);
+  if (version == null) {
+    stderr.writeln('Missing OniOnDLP version in pubspec.yaml.');
+    exit(1);
+  }
   final workerName = windows ? 'oniondlp-core.exe' : 'oniondlp-core';
   await run('cargo', ['build', '--locked', '--release'], core);
   await run(Platform.environment['ONIONDLP_FLUTTER'] ?? 'flutter', [
     'build',
     platform,
     '--release',
+    '--dart-define=ONIONDLP_VERSION=$version',
   ], desktop);
 
   final output = desktop.resolve('build/$platform/');
   final launcher = windows ? 'oniondlp.exe' : 'oniondlp';
-  final entries = Directory.fromUri(output).listSync(recursive: true, followLinks: false);
+  final entries = Directory.fromUri(output)
+      .listSync(recursive: true, followLinks: false);
   final macBundle = macos
       ? entries.whereType<Directory>().singleWhere(
           (dir) => dir.uri.path.endsWith('/OniOnDLP.app/'),

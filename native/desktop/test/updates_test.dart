@@ -59,4 +59,51 @@ void main() {
       throwsException,
     );
   });
+  test(
+    'normalizes installed versions without treating FFmpeg nightly builds as stable',
+    () {
+      expect(parseToolVersion('yt-dlp', '2026.09.01'), Version(2026, 9, 1));
+      expect(
+        parseToolVersion('ffmpeg', 'ffmpeg version n7.1.2-0+deb'),
+        Version(7, 1, 2),
+      );
+      expect(parseToolVersion('ffmpeg', 'ffmpeg version N-1234-g1234'), isNull);
+      expect(
+        parseToolVersion('ffprobe', 'ffprobe version 7.1-0'),
+        Version(7, 1, 0),
+      );
+      expect(
+        parseToolVersion('deno', 'deno 2.4.12 (stable, release)'),
+        Version(2, 4, 12),
+      );
+    },
+  );
+
+  test(
+    'checks tool sources independently and selects the latest stable FFmpeg tag',
+    () async {
+      final client = MockClient((request) async {
+        return switch (request.url.path) {
+          '/repos/FFmpeg/FFmpeg/tags' => http.Response(
+            jsonEncode([
+              {'name': 'n8.1-dev'},
+              {'name': 'n7.1.4'},
+              {'name': 'n8.0.1'},
+              {'name': 'n8.0'},
+            ]),
+            200,
+          ),
+          '/repos/yt-dlp/yt-dlp/releases/latest' => http.Response(
+            jsonEncode({'tag_name': '2026.09.01'}),
+            200,
+          ),
+          _ => http.Response('', 429),
+        };
+      });
+      final updates = await checkToolUpdates(client: client);
+      expect(updates['ffmpeg']?.version, Version(8, 0, 1));
+      expect(updates['yt-dlp']?.version, Version(2026, 9, 1));
+      expect(updates['deno'], isNull);
+    },
+  );
 }

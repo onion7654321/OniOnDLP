@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
@@ -12,6 +11,7 @@ import 'package:pub_semver/pub_semver.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'core.dart';
+import 'preview.dart';
 import 'queue.dart';
 import 'updates.dart';
 
@@ -41,6 +41,7 @@ class _OniOnDlpState extends State<OniOnDlp> {
   final _batchTypes = {'video', 'playlist', 'stream'};
   Timer? _linkTimer;
   Timer? _clipboardTimer;
+  Timer? _startupUpdates;
   String? _lastClipboard;
   int _tab = 0;
   bool _linksCollapsed = false;
@@ -55,6 +56,27 @@ class _OniOnDlpState extends State<OniOnDlp> {
   Future<void> _settingsWrite = Future.value();
   bool _hadWork = false;
   bool _checkingForUpdates = false;
+  bool _appCheckFailed = false;
+  int _updateRevision = 0;
+  Release? _appUpdate;
+  Map<String, Release?> _toolUpdates = const {};
+
+  Release? _latestTool(String name) =>
+      _toolUpdates[name == 'ffprobe' ? 'ffmpeg' : name];
+
+  Version? _installedToolVersion(String name) {
+    final item = _tools?[name] as Map?;
+    return parseToolVersion(name, item?['version'] as String?);
+  }
+
+  bool _toolHasUpdate(String name) {
+    final installed = _installedToolVersion(name);
+    final latest = _latestTool(name);
+    return installed != null && latest != null && installed < latest.version;
+  }
+
+  bool get _updatesAvailable =>
+      _appUpdate != null || toolNames.any(_toolHasUpdate);
 
   bool get _dark => _queue.settings['theme'] == 'dark';
   Color get _card => _dark ? const Color(0xff22262d) : Colors.white;
@@ -77,7 +99,12 @@ class _OniOnDlpState extends State<OniOnDlp> {
   Future<void> _loadSettings() async {
     try {
       final settings = fields(await _core.request('settings'));
-      if (mounted) _queue.setSettings(settings);
+      if (mounted) {
+        _queue.setSettings(settings);
+        _startupUpdates = Timer(const Duration(seconds: 2), () {
+          if (_updateRevision == 0) unawaited(_checkForUpdates());
+        });
+      }
     } catch (error) {
       if (mounted) _queue.report(error.toString(), error: true);
     }
@@ -207,21 +234,28 @@ class _OniOnDlpState extends State<OniOnDlp> {
     }
   }
 
-  Future<void> _openPreview(MediaItem item) async {
+  Future<void> _openPreview(BuildContext context, MediaItem item) async {
     final file = _existing(item.files);
-    if (file != null) {
-      await _openPath(file, directory: false);
+    final source = item.preview;
+    final uri = file == null
+        ? Uri.tryParse(source?['url'] as String? ?? '')
+        : Uri.file(file);
+    if (uri == null ||
+        (file == null && !['http', 'https'].contains(uri.scheme))) {
+      _queue.report('A playable preview is unavailable.', error: true);
       return;
     }
-    final url = Uri.tryParse(item.playback);
-    if (url == null || !['http', 'https'].contains(url.scheme)) return;
-    try {
-      if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
-        throw const CoreError('Could not open preview.');
-      }
-    } catch (error) {
-      if (mounted) _queue.report(error.toString(), error: true);
-    }
+    await showDialog<void>(
+      context: context,
+      builder: (context) => PreviewDialog(
+        title: item.displayName,
+        uri: uri,
+        audioUrl: file == null ? (source?['audio_url'] as String?) : null,
+        headers: file == null
+            ? Map<String, String>.from(source?['headers'] as Map? ?? {})
+            : const {},
+      ),
+    );
   }
 
   String? _existing(List<String> files) {
@@ -300,7 +334,7 @@ class _OniOnDlpState extends State<OniOnDlp> {
                 onPressed: () => Navigator.pop(context, false),
                 child: const Text('No'),
               ),
-              FilledButton(
+              TextButton(
                 onPressed: () => Navigator.pop(context, true),
                 child: Text(action),
               ),
@@ -315,7 +349,7 @@ class _OniOnDlpState extends State<OniOnDlp> {
     _linkFocus.unfocus();
     setState(() => _tab = index);
     if (index == 1) unawaited(_loadHistory());
-    if (index == 2) unawaited(_loadTools());
+    if (index == 2 && _updateRevision == 0) unawaited(_checkForUpdates());
   }
 
   Future<void> _loadHistory() async {
@@ -336,10 +370,53 @@ class _OniOnDlpState extends State<OniOnDlp> {
     }
   }
 
-  Future<void> _loadTools() async {
+  Future<void> _checkForUpdates() async {
+    final revision = ++_updateRevision;
+    _update(() => _checkingForUpdates = true);
+
+    Future<void> checkTools() async {
+      final catalog = checkToolUpdates();
+      Fields? installed;
+      try {
+        installed = fields(await _core.request('tool_versions'));
+      } catch (_) {
+        // Keep the previous local inventory if the worker is unavailable.
+      }
+      final latest = await catalog;
+      if (!mounted || revision != _updateRevision) return;
+      _update(() {
+        _tools = installed ?? _tools;
+        _toolUpdates = latest;
+      });
+    }
+
+    Future<void> checkApp() async {
+      if (buildVersion.isEmpty) return;
+      try {
+        final available = await checkAppUpdate(Version.parse(buildVersion));
+        if (!mounted || revision != _updateRevision) return;
+        _update(() {
+          _appUpdate = available;
+          _appCheckFailed = false;
+        });
+      } catch (_) {
+        if (mounted && revision == _updateRevision) {
+          _update(() => _appCheckFailed = true);
+        }
+      }
+    }
+
+    await Future.wait([checkTools(), checkApp()]);
+    if (mounted && revision == _updateRevision) {
+      _update(() => _checkingForUpdates = false);
+    }
+  }
+
+  Future<void> _openRelease(Uri url) async {
     try {
-      final tools = fields(await _core.request('tools'));
-      if (mounted) setState(() => _tools = tools);
+      if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
+        throw const CoreError('Could not open the release page.');
+      }
     } catch (error) {
       if (mounted) _queue.report(error.toString(), error: true);
     }
@@ -349,6 +426,7 @@ class _OniOnDlpState extends State<OniOnDlp> {
   void dispose() {
     _linkTimer?.cancel();
     _clipboardTimer?.cancel();
+    _startupUpdates?.cancel();
     _queue.removeListener(_queueChanged);
     _queue.dispose();
     _linkFocus.dispose();
@@ -361,14 +439,42 @@ class _OniOnDlpState extends State<OniOnDlp> {
     return ThemeData(
       brightness: brightness,
       colorScheme: ColorScheme.fromSeed(
-        seedColor: accent,
+        seedColor: Colors.grey,
+        dynamicSchemeVariant: DynamicSchemeVariant.monochrome,
         brightness: brightness,
       ).copyWith(primary: accent, onPrimary: Colors.white, surface: _card),
+      dialogTheme: DialogThemeData(
+        backgroundColor: _dark ? const Color(0xff242424) : Colors.white,
+        surfaceTintColor: Colors.transparent,
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: ButtonStyle(
+          overlayColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.pressed) ||
+                states.contains(WidgetState.focused)) {
+              return _dark ? Colors.white12 : Colors.black12;
+            }
+            if (states.contains(WidgetState.hovered)) {
+              return _dark ? Colors.white10 : const Color(0xfff3f3f3);
+            }
+            return null;
+          }),
+        ),
+      ),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: _dark ? Colors.white : Colors.black,
+      ),
       fontFamily: 'Inter',
       scaffoldBackgroundColor: _dark ? darkBackground : lightBackground,
       inputDecorationTheme: InputDecorationTheme(
         isDense: true,
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: BorderSide(
+            color: _dark ? Colors.white70 : Colors.black87,
+          ),
+        ),
       ),
     );
   }
@@ -462,6 +568,11 @@ class _OniOnDlpState extends State<OniOnDlp> {
                       style: const TextStyle(fontSize: 12),
                     ),
                   ),
+                  if (_updatesAvailable && _tab != 2)
+                    TextButton(
+                      onPressed: () => _selectTab(2),
+                      child: const Text('Updates available'),
+                    ),
                 ],
               ),
             ),

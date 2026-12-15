@@ -6,7 +6,7 @@ Downloads are available for YouTube, X, Facebook, SoundCloud audio, and Niconico
 
 ## Build
 
-Install Flutter 3.50.3 and stable Rust. Build on the intended desktop operating system. Windows needs Visual Studio C++ desktop tooling, macOS needs Xcode, and Linux needs CMake, Ninja, Clang, pkg-config, and GTK 3 development headers.
+Install Flutter 3.50.3 and stable Rust. Build on the intended desktop operating system. Windows needs Visual Studio C++ desktop tooling, macOS needs Xcode, and Linux needs CMake, Ninja, Clang, pkg-config, GTK 3 development headers, and libmpv development headers.
 
 Run from the repository root:
 
@@ -14,7 +14,7 @@ Run from the repository root:
 dart native/build.dart
 ```
 
-Run the app from its complete output bundle. Add yt-dlp, FFmpeg and FFprobe to PATH or choose the tools folder in Settings. Put FFprobe beside FFmpeg. Set the Deno path when YouTube requires a JavaScript runtime. The core executable is included in the desktop bundle. The external media tools are installed separately.
+Run the app from its complete output bundle. Add yt-dlp, FFmpeg and FFprobe to PATH or choose the tools folder in Settings. Put FFprobe beside FFmpeg. Set the Deno path when YouTube requires a JavaScript runtime. The core executable is included in the desktop bundle. The external media tools are installed separately. The Linux preview player uses your distribution’s libmpv runtime package.
 
 Checks:
 
@@ -28,8 +28,10 @@ flutter test
 
 In Flutter development mode, set `ONIONDLP_CORE` to the absolute path of the built worker before running `flutter run`.
 
-## Preview differences
+## Preview and updates
 
-Use **Settings → App updates → Check for updates** to check published OniOnDLP releases and open a newer release in your browser.
+Enable **Settings → Downloads → Video preview**. Open a preview from a media card and use **Copy timestamp** to copy the current playback time in HH:MM:SS.
 
-Preview playback opens in the system handler. Filename editing sets the next output name. In-app video playback with current-position timestamp copying, renaming existing downloaded files, automatic tool and app updates, and shutdown on completion are pending.
+After startup, OniOnDLP checks published versions for the app, yt-dlp, FFmpeg, FFprobe, and Deno. **Settings → Tools** shows local versions and links to the publisher for available updates. FFmpeg and FFprobe share the same release.
+
+Filename editing sets the next output name. Renaming existing downloaded files, automatic update installation, and shutdown on completion are pending.
