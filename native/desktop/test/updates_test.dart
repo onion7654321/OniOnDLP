@@ -89,7 +89,7 @@ void main() {
     };
     final client = MockClient((request) async {
       return switch (request.url.path) {
-        '/repos/BtbN/FFmpeg-Builds/releases/latest' => http.Response(
+        '/repos/FFmpeg-Builds/FFmpeg-Builds/releases/latest' => http.Response(
           jsonEncode({
             'tag_name': 'latest',
             'assets': [

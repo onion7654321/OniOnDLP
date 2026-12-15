@@ -76,6 +76,9 @@ List<PreparedTool> readyToolDownloads(String root) {
       .toList();
 }
 
+Future<List<PreparedTool>> findReadyToolDownloads(String root) =>
+    Isolate.run(() => readyToolDownloads(root));
+
 Future<PreparedTool> downloadTool(
   String root,
   String tool,
@@ -85,6 +88,12 @@ Future<PreparedTool> downloadTool(
 }) async {
   final asset = release.asset;
   if (asset == null) throw StateError('No verified package for this platform.');
+  if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(asset.digest) ||
+      !RegExp(r'^[a-zA-Z0-9][\w.+-]*$').hasMatch(asset.filename) ||
+      asset.size <= 0 ||
+      asset.size > 320 * 1024 * 1024) {
+    throw const FormatException('Invalid tool package metadata.');
+  }
   final files = _filenames(tool, Platform.isWindows);
   final id = '$tool-${asset.digest}';
   final packages = Directory(p.join(root, 'packages'));

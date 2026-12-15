@@ -47,7 +47,7 @@ Future<Object?> _github(
           'User-Agent': 'OniOnDLP',
         },
       )
-      .timeout(const Duration(seconds: 12));
+      .timeout(const Duration(seconds: 30));
   if (response.statusCode != 200) {
     throw Exception('GitHub returned HTTP ${response.statusCode}.');
   }
@@ -144,7 +144,7 @@ Future<ToolRelease> _ffmpegRelease(http.Client client, Abi abi) async {
     _ => null,
   };
   if (platform != null) {
-    const repo = 'BtbN/FFmpeg-Builds';
+    const repo = 'FFmpeg-Builds/FFmpeg-Builds';
     final response =
         await _github(client, '/repos/$repo/releases/latest') as Map;
     final tag = response['tag_name'] as String;
@@ -265,6 +265,7 @@ Future<ToolRelease> _toolRelease(
 Future<Map<String, ToolRelease?>> checkToolUpdates({
   http.Client? client,
   Abi? platform,
+  void Function(String tool, Object error)? onError,
 }) async {
   final connection = client ?? createUpdateClient();
   final abi = platform ?? Abi.current();
@@ -274,7 +275,10 @@ Future<Map<String, ToolRelease?>> checkToolUpdates({
         for (final tool in ['yt-dlp', 'ffmpeg', 'deno'])
           _toolRelease(connection, tool, abi).then(
             (latest) => MapEntry<String, ToolRelease?>(tool, latest),
-            onError: (Object _) => MapEntry<String, ToolRelease?>(tool, null),
+            onError: (Object error) {
+              onError?.call(tool, error);
+              return MapEntry<String, ToolRelease?>(tool, null);
+            },
           ),
       ]),
     );

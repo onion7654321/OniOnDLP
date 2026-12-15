@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:file_selector/file_selector.dart';
 // Keep the SDK Material widgets until the preview moves to the standalone package.
@@ -401,7 +400,11 @@ class _OniOnDlpState extends State<OniOnDlp> {
     _update(() => _checkingForUpdates = true);
 
     Future<void> checkTools() async {
-      final catalog = checkToolUpdates();
+      final failures = <String, String>{};
+      final catalog = checkToolUpdates(
+        onError: (tool, error) =>
+            failures[tool] = 'Update check failed. $error',
+      );
       Fields? installed;
       try {
         installed = fields(await _core.request('tool_versions'));
@@ -413,7 +416,9 @@ class _OniOnDlpState extends State<OniOnDlp> {
       _update(() {
         _tools = installed ?? _tools;
         _toolUpdates = latest;
-        _toolDownloadErrors.clear();
+        _toolDownloadErrors
+          ..clear()
+          ..addAll(failures);
       });
       if (installed == null) return;
       await _prepareToolUpdates(latest);
@@ -444,7 +449,7 @@ class _OniOnDlpState extends State<OniOnDlp> {
   Future<void> _prepareToolUpdates(Map<String, ToolRelease?> latest) async {
     try {
       final root = await _core.request('tool_update_root') as String;
-      final cached = await Isolate.run(() => readyToolDownloads(root));
+      final cached = await findReadyToolDownloads(root);
       if (!mounted) return;
       _update(() {
         _readyUpdates.removeWhere(
@@ -631,7 +636,8 @@ class _OniOnDlpState extends State<OniOnDlp> {
                     fit: BoxFit.contain,
                   ),
                   const Spacer(),
-                  if (_readyUpdates.isNotEmpty || _applyingUpdates)
+                  if ((_readyUpdates.isNotEmpty && !_checkingForUpdates) ||
+                      _applyingUpdates)
                     Padding(
                       padding: const EdgeInsets.only(right: 4),
                       child: FilledButton.icon(
