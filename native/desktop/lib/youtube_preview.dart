@@ -28,7 +28,7 @@ class YouTubePreviewDialog extends StatefulWidget {
 
 class _YouTubePreviewDialogState extends State<YouTubePreviewDialog> {
   final _controller = WebViewController();
-  Timer? _timeout;
+  bool _configured = false;
   bool _ready = false;
   bool _copied = false;
   String? _error;
@@ -36,9 +36,6 @@ class _YouTubePreviewDialogState extends State<YouTubePreviewDialog> {
   @override
   void initState() {
     super.initState();
-    _timeout = Timer(const Duration(seconds: 25), () {
-      _fail('The YouTube player took too long to load.');
-    });
     unawaited(_load());
   }
 
@@ -51,46 +48,6 @@ class _YouTubePreviewDialogState extends State<YouTubePreviewDialog> {
       });
       await _controller.setBackgroundColor(Colors.black);
       await _controller.setJavaScriptMode(JavaScriptMode.unrestricted);
-      await _controller.setNavigationDelegate(
-        NavigationDelegate(
-          onNavigationRequest: (request) {
-            final uri = Uri.tryParse(request.url);
-            // WebKitGTK can report iframe navigations as main-frame requests.
-            final isEmbed =
-                uri != null &&
-                uri.scheme == 'https' &&
-                uri.host == embed.host &&
-                uri.port == embed.port &&
-                uri.userInfo.isEmpty &&
-                uri.path == embed.path;
-            return !request.isMainFrame ||
-                    request.url == _page ||
-                    request.url == 'about:blank' ||
-                    isEmbed
-                ? NavigationDecision.navigate
-                : NavigationDecision.prevent;
-          },
-          onWebResourceError: (error) {
-            if (error.isForMainFrame == true) {
-              _fail('Could not load the embedded YouTube player.');
-            }
-          },
-        ),
-      );
-      await _controller.addJavaScriptChannel(
-        'PreviewStatus',
-        onMessageReceived: (message) {
-          if (!mounted || _error != null) return;
-          if (message.message == 'ready') {
-            _timeout?.cancel();
-            setState(() => _ready = true);
-          } else if (message.message == '101' || message.message == '150') {
-            _fail('This video does not allow embedded playback.');
-          } else {
-            _fail('YouTube could not play this video in the embedded player.');
-          }
-        },
-      );
       if (!mounted) return;
       await _controller.loadHtmlString('''
 <!doctype html>
@@ -101,14 +58,16 @@ class _YouTubePreviewDialogState extends State<YouTubePreviewDialog> {
                style-src 'unsafe-inline'; frame-src https://www.youtube.com">
 <style>html,body,iframe{width:100%;height:100%;margin:0;border:0;background:#000}</style>
 <iframe id="youtube" title="YouTube video" src="${embed.toString().replaceAll('&', '&amp;')}"
+        sandbox="allow-scripts allow-same-origin allow-presentation"
         allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
 <script>
 let player;
+let previewStatus = 'loading';
 function onYouTubeIframeAPIReady() {
   player = new YT.Player('youtube', {
     events: {
-      onReady: () => PreviewStatus.postMessage('ready'),
-      onError: (event) => PreviewStatus.postMessage(String(event.data))
+      onReady: () => { previewStatus = 'ready'; },
+      onError: (event) => { previewStatus = String(event.data); }
     }
   });
 }
@@ -117,15 +76,55 @@ function previewTime() {
     ? player.getCurrentTime() : null;
 }
 </script>
-<script src="https://www.youtube.com/iframe_api"></script>
+<script src="https://www.youtube.com/iframe_api" onerror="previewStatus = 'unavailable'"></script>
 ''', baseUrl: _page);
+      if (!mounted) return;
+      // Configure the initial document before the native view snapshots it.
+      setState(() => _configured = true);
+      await _watchPlayer();
     } catch (_) {
       _fail('Could not open the embedded YouTube player.');
     }
   }
 
+  Future<void> _watchPlayer() async {
+    final loading = Stopwatch()..start();
+    while (mounted && _error == null) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      if (!mounted) return;
+      String? status;
+      try {
+        status = await _controller
+            .evaluateJavaScript(
+              "typeof previewStatus === 'string' ? previewStatus : ''",
+            )
+            .timeout(const Duration(seconds: 2));
+      } on PlatformException {
+        // JavaScript may be unavailable while the document is loading.
+      } on TimeoutException {
+        // Retry when the web process is ready.
+      }
+      if (!mounted) return;
+      switch (status) {
+        case 'ready':
+          if (!_ready) setState(() => _ready = true);
+        case '101' || '150':
+          _fail('This video does not allow embedded playback.');
+        case 'unavailable':
+          _fail('Could not connect to the YouTube player.');
+        case '153':
+          _fail('YouTube rejected this embedded player (153).');
+        case null || '' || 'loading':
+          if (!_ready && loading.elapsed >= const Duration(seconds: 30)) {
+            _fail('The YouTube player took too long to load.');
+          }
+        default:
+          _fail('YouTube could not play this video in the embedded player.');
+      }
+    }
+  }
+
   void _fail(String message) {
-    _timeout?.cancel();
     if (mounted) setState(() => _error = message);
   }
 
@@ -147,7 +146,6 @@ function previewTime() {
 
   @override
   void dispose() {
-    _timeout?.cancel();
     unawaited(_controller.dispose());
     super.dispose();
   }
@@ -162,7 +160,9 @@ function previewTime() {
         child: AspectRatio(
           aspectRatio: 16 / 9,
           child: error == null
-              ? WebViewWidget(controller: _controller)
+              ? _configured
+                    ? WebViewWidget(controller: _controller)
+                    : const ColoredBox(color: Colors.black)
               : Center(child: Text(error, textAlign: TextAlign.center)),
         ),
       ),

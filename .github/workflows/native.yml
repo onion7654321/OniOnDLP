@@ -2,7 +2,7 @@ name: Flutter desktop preview
 
 on:
   push:
-    branches: [rewrite/flutter-rust]
+    branches: [rewrite/flutter-rust, fix/preview-downloads]
     paths: ['native/**', '.github/workflows/native.yml']
   workflow_dispatch:
 
