@@ -2,69 +2,43 @@
 
 <img src="assets/logo.png" width="80" alt="OniOnDLP icon">
 
-A free, open-source desktop downloader for yt-dlp, built for Windows, Linux and macOS. I wanted a simple way to paste a bunch of links and download them without having to type commands every time.
+A desktop downloader for yt-dlp on Windows, macOS and Linux. Paste a link, choose a format and save the file. It also handles batches if you have a list of links.
 
-Built with Python and Flet.
-
-## What it can do
-
-- Video, audio, playlist and live stream downloads in one queue
-- Different formats and quality settings for each item, or for the whole batch
-- Rename files and playlist folders
-- Trim, preview, stop, resume and cancel downloads
-- Download history, compact view and light/dark themes
-- Check for app and tool updates
+The interface is built with Flutter. A Rust worker runs yt-dlp and handles downloads, settings and history.
 
 ## Download
 
-Get a build from the [Releases](https://github.com/onion7654321/OniOnDLP/releases) page once one is published. The build workflow targets these platforms:
+Look for a Flutter + Rust release for your platform on [GitHub Releases](https://github.com/onion7654321/OniOnDLP/releases). Flutter + Rust preview builds are also available as artifacts under [GitHub Actions](https://github.com/onion7654321/OniOnDLP/actions/workflows/native.yml).
 
-| Platform | Packages |
-| --- | --- |
-| Windows x64 | Installer, portable ZIP |
-| Linux x64 | AppImage, DEB, tar.gz |
-| macOS Intel / Apple Silicon | DMG |
+- **Windows x64** — extract the ZIP, then run `oniondlp.exe` from the `Release` folder.
+- **macOS** — extract the ZIP and open the app. There are separate builds for Intel and Apple Silicon.
+- **Linux x64** — extract the tar.gz and run `oniondlp` from the bundle. See the [build notes](native/README.md) for system dependencies.
 
-Not all builds have been tested on real machines yet. Please report platform-specific issues.
+Keep the files in the bundle together. If a media tool is missing, check **Settings → Tools & updates**.
 
-## Run from source
+## What it does
 
-Install Python 3.12 and run these commands from the project folder.
+- Download video, audio, playlists and supported live streams from links.
+- Choose the format and quality per item or for a batch.
+- Set a filename and cut range before downloading.
+- Preview supported videos, copy the playback timestamp and browse download history.
 
-Windows (Command Prompt):
+Supported sources include YouTube, X, Facebook, SoundCloud audio and Niconico. Some links depend on what yt-dlp can access.
 
-```cmd
-py -3.12 -m venv .venv
-.venv\Scripts\activate
-python -m pip install -r requirements.txt
-python main.py
-```
+## Build from source
 
-Linux and macOS:
+Install Flutter and stable Rust, then run this from the repository root on the OS you want to build for.
 
 ```sh
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python main.py
+dart native/build.dart
 ```
 
-Inter fonts are included in `assets/fonts/`. Missing yt-dlp, FFmpeg and Deno tools can be installed through the app or configured in Settings.
+See the [build notes](native/README.md) for Flutter version, platform dependencies and local development. The desktop UI is in `native/desktop` and the worker is in `native/core`.
 
-See [BUILDING.md](BUILDING.md) for system dependencies and packaging.
-
-## Notes
-
-This is still a work in progress. Some links or extractors might not work properly. If you find a bug, feel free to open an issue with the platform, app version and error message. Please remove any private URLs or tokens before posting logs.
-
-Use it only for media you have permission to download.
+The Python/Flet version is kept in the repo for reference. Its old packaging instructions are in [BUILDING.md](BUILDING.md).
 
 ## Contributing
 
-Bug reports and pull requests are welcome, especially fixes for Linux and macOS. Keep changes small if possible and mention which OS you tested on. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Small fixes and bug reports are welcome. Include your OS, the app version and steps to reproduce. Remove private links and cookies from logs. See [CONTRIBUTING.md](CONTRIBUTING.md) for checks.
 
-## License
-
-The original OniOnDLP source code is available under the [MIT License](LICENSE). Third-party libraries, tools and assets keep their own licenses, including Inter (SIL Open Font License).
-
-Thanks to the [yt-dlp](https://github.com/yt-dlp/yt-dlp), [Flet](https://github.com/flet-dev/flet) and [FFmpeg](https://ffmpeg.org/) projects.
+OniOnDLP is under the [MIT License](LICENSE).

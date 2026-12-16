@@ -1,4 +1,4 @@
-# OniOnDLP desktop preview
+# Build OniOnDLP
 
 The Flutter desktop application uses the same Inter fonts, header artwork, and light and dark palettes as the Flet application. A Rust worker runs yt-dlp, discovers FFmpeg and FFprobe, handles progress and download controls, and reads and writes the existing settings JSON and SQLite history.
 
@@ -30,10 +30,10 @@ In Flutter development mode, set `ONIONDLP_CORE` to the absolute path of the bui
 
 ## Preview and updates
 
-Enable **Settings → Downloads → Video preview**. YouTube links use the embedded YouTube player, including its volume, speed, and quality controls. Windows uses the WebView2 runtime, and Linux uses WebKitGTK 4.1. Other sources and downloaded files use the local player. Use **Copy timestamp** to copy the current playback time in HH:MM:SS.
+Enable **Settings → Video playback**. YouTube links use the embedded YouTube player, including its volume, speed, and quality controls. Windows uses the WebView2 runtime, and Linux uses WebKitGTK 4.1. Other sources use the local player. If the YouTube embed fails, the app can open a downloaded file or available stream in the local player. Use **Copy timestamp** to copy the current playback time in HH:MM:SS.
 
-After startup, OniOnDLP checks published versions for the app, yt-dlp, FFmpeg, FFprobe, and Deno. Tool packages with a published SHA-256 digest are downloaded and prepared in the background. Click **Update** next to **Downloads** to activate the prepared tools. FFmpeg and FFprobe are installed together. Tool packages are stored in OniOnDLP's data folder. Existing downloads can continue using the tool paths they opened with.
+With startup checks enabled, OniOnDLP checks published versions for the app, yt-dlp, FFmpeg, FFprobe, and Deno. Tool packages with a published SHA-256 digest are downloaded and prepared in the background. Click **Update** next to **Downloads** to activate the prepared tools. FFmpeg and FFprobe are installed together. Tool packages are stored in OniOnDLP's data folder. Existing downloads can continue using the tool paths they opened with.
 
-The tool updater uses the yt-dlp and Deno release repositories, BtbN for FFmpeg on Windows and Linux, and binmgr for FFmpeg on macOS. **Settings → Tools** shows the detected versions and download status. App releases can be opened from Settings.
+The tool updater uses the yt-dlp and Deno release repositories, BtbN for FFmpeg on Windows and Linux, and binmgr for FFmpeg on macOS. **Settings → Tools & updates** shows the detected versions and download status. App releases can be opened from Settings.
 
-Filename editing sets the next output name. Renaming existing downloaded files, automatic installation of app releases, and shutdown on completion are pending.
+Filename editing sets the next output name. Renaming existing downloaded files and automatic installation of app releases are outside the current build.
