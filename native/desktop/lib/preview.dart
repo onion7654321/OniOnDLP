@@ -47,17 +47,41 @@ class PreviewSource {
   }
 }
 
+class PreviewVisibility extends InheritedWidget {
+  const PreviewVisibility({
+    required this.visible,
+    required super.child,
+    super.key,
+  });
+  final bool visible;
+  static bool of(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<PreviewVisibility>()
+          ?.visible ??
+      true;
+
+  @override
+  bool updateShouldNotify(PreviewVisibility oldWidget) =>
+      visible != oldWidget.visible;
+}
+
 class PreviewDialog extends StatefulWidget {
   const PreviewDialog({
     required this.title,
     required this.sources,
     this.live = false,
+    this.onClose,
+    this.position,
+    this.onPosition,
     super.key,
   }) : assert(sources.length > 0);
 
   final String title;
   final List<PreviewSource> sources;
   final bool live;
+  final VoidCallback? onClose;
+  final Duration? position;
+  final ValueChanged<Duration>? onPosition;
 
   @override
   State<PreviewDialog> createState() => _PreviewDialogState();
@@ -75,6 +99,25 @@ class _PreviewDialogState extends State<PreviewDialog> {
   String? _notice;
   bool _loading = true;
   bool _copied = false;
+  bool _visible = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = PreviewVisibility.of(context);
+    if (_visible && !visible) {
+      _copied = false;
+      final player = _player;
+      if (player != null) {
+        if (!widget.live && !_loading) {
+          widget.onPosition?.call(player.state.position);
+        }
+        unawaited(player.pause());
+      }
+    }
+    _visible = visible;
+  }
+
   double _volume = 100;
   double _audibleVolume = 100;
   double _rate = 1;
@@ -92,7 +135,7 @@ class _PreviewDialogState extends State<PreviewDialog> {
       MediaKit.ensureInitialized();
       final player = _player = Player();
       setState(() => _video = VideoController(player));
-      await _load(player, _source, play: true);
+      await _load(player, _source, play: true, position: widget.position);
     } catch (_) {
       if (mounted) setState(() => _error = 'Could not play this preview.');
     } finally {
@@ -139,7 +182,7 @@ class _PreviewDialogState extends State<PreviewDialog> {
           mounted) {
         await player.seek(position);
       }
-      if (mounted && play) await player.play();
+      if (mounted && play && _visible) await player.play();
     } finally {
       _loadingTracks = null;
       await tracks.cancel();
@@ -244,7 +287,7 @@ class _PreviewDialogState extends State<PreviewDialog> {
                       text: timestamp(player.state.position.inSeconds),
                     ),
                   );
-                  if (mounted) setState(() => _copied = true);
+                  if (mounted && _visible) setState(() => _copied = true);
                 },
           icon: const Icon(Icons.copy_outlined),
           label: Text(_copied ? 'Timestamp copied' : 'Copy timestamp'),
@@ -253,7 +296,7 @@ class _PreviewDialogState extends State<PreviewDialog> {
           style: TextButton.styleFrom(
             foregroundColor: Theme.of(context).colorScheme.onSurface,
           ),
-          onPressed: () => Navigator.pop(context),
+          onPressed: widget.onClose ?? () => Navigator.pop(context),
           child: const Text('Close'),
         ),
       ],

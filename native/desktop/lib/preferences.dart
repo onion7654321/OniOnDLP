@@ -16,9 +16,7 @@ extension _Preferences on _OniOnDlpState {
           ),
           actions: [
             TextButton(
-              style: TextButton.styleFrom(
-                foregroundColor: Theme.of(context).colorScheme.onSurface,
-              ),
+              style: TextButton.styleFrom(foregroundColor: _foreground),
               onPressed: () => Navigator.pop(context),
               child: const Text('Close'),
             ),
@@ -248,7 +246,7 @@ extension _Preferences on _OniOnDlpState {
             textStyle: const TextStyle(fontFamily: 'Inter', fontSize: 13),
           )
         : OutlinedButton.styleFrom(
-            foregroundColor: Theme.of(context).colorScheme.onSurface,
+            foregroundColor: _foreground,
             side: BorderSide(color: _border),
             textStyle: const TextStyle(fontFamily: 'Inter', fontSize: 13),
           );
@@ -454,7 +452,7 @@ extension _Preferences on _OniOnDlpState {
             child: DropdownButtonFormField<String>(
               key: ValueKey('cookies-browser-$browser'),
               initialValue: browser,
-              style: Theme.of(context).textTheme.bodyMedium,
+              style: TextStyle(fontFamily: 'Inter', color: _foreground),
               dropdownColor: _card,
               decoration: const InputDecoration(
                 contentPadding: EdgeInsets.symmetric(
@@ -600,7 +598,7 @@ extension _Preferences on _OniOnDlpState {
             const SizedBox(width: 12),
             OutlinedButton(
               style: OutlinedButton.styleFrom(
-                foregroundColor: Theme.of(context).colorScheme.onSurface,
+                foregroundColor: _foreground,
                 side: BorderSide(color: _border),
                 padding: const EdgeInsets.symmetric(horizontal: 24),
                 textStyle: const TextStyle(fontFamily: 'Inter', fontSize: 13),
@@ -633,7 +631,7 @@ extension _Preferences on _OniOnDlpState {
               const SizedBox(width: 12),
               OutlinedButton(
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: Theme.of(context).colorScheme.onSurface,
+                  foregroundColor: _foreground,
                   side: BorderSide(color: _border),
                 ),
                 onPressed: value.isEmpty ? null : () => save(''),

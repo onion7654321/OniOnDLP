@@ -329,7 +329,8 @@ extension _Downloads on _OniOnDlpState {
       child: DropdownButtonFormField<String>(
         key: ValueKey(format),
         initialValue: format,
-        style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 13),
+        style: TextStyle(fontFamily: 'Inter', fontSize: 13, color: _foreground),
+        dropdownColor: _card,
         decoration: const InputDecoration(
           contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         ),
@@ -360,14 +361,16 @@ extension _Downloads on _OniOnDlpState {
       mainAxisSize: MainAxisSize.min,
       children: [
         IconButton(
-          tooltip: 'Remove item',
-          onPressed: item.editable ? () => _queue.remove(item) : null,
-          icon: const Icon(Icons.close),
-        ),
-        IconButton(
           tooltip: item.collapsed ? 'Expand item' : 'Collapse item',
           onPressed: () => _update(() => item.collapsed = !item.collapsed),
           icon: Icon(item.collapsed ? Icons.expand_more : Icons.expand_less),
+        ),
+        IconButton(
+          tooltip: 'Remove item',
+          onPressed: item.control != null || item.status == 'Cancelling...'
+              ? null
+              : () => _removeDownload(item),
+          icon: const Icon(Icons.close, color: danger),
         ),
       ],
     );
@@ -553,7 +556,7 @@ extension _Downloads on _OniOnDlpState {
                   OutlinedButton(
                     onPressed: () => _start(item, quality),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: Theme.of(context).colorScheme.onSurface,
+                      foregroundColor: _foreground,
                       side: BorderSide(color: _border),
                       minimumSize: const Size(84, 36),
                       textStyle: const TextStyle(
@@ -587,72 +590,13 @@ extension _Downloads on _OniOnDlpState {
     ),
   );
 
-  Widget _itemTitle(BuildContext context, MediaItem item) => Tooltip(
-    message: item.enabled && item.editable ? 'Rename' : item.displayName,
-    child: Semantics(
-      button: item.enabled && item.editable,
-      child: InkWell(
-        mouseCursor: item.editable && item.enabled
-            ? SystemMouseCursors.text
-            : SystemMouseCursors.basic,
-        onTap: item.editable && item.enabled
-            ? () => _rename(context, item)
-            : null,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: Text(
-                item.displayName,
-                maxLines: item.collapsed ? 1 : 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            if (item.editable && item.enabled) ...[
-              const SizedBox(width: 8),
-              Icon(Icons.edit_outlined, size: 15, color: _muted),
-            ],
-          ],
-        ),
-      ),
-    ),
+  Widget _itemTitle(BuildContext context, MediaItem item) => _InlineFilename(
+    key: ValueKey(item.id),
+    title: item.displayName,
+    editable: item.enabled && item.editable,
+    maxLines: item.collapsed ? 1 : 2,
+    onSaved: (value) => _update(() => item.filename = value),
   );
-
-  Future<void> _rename(BuildContext context, MediaItem item) async {
-    var name = item.filename.isEmpty ? item.title : item.filename;
-    final value = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Filename'),
-        content: TextFormField(
-          initialValue: name,
-          autofocus: true,
-          onChanged: (value) => name = value,
-          onFieldSubmitted: (value) => Navigator.pop(context, value),
-        ),
-        actions: [
-          TextButton(
-            style: TextButton.styleFrom(
-              foregroundColor: Theme.of(context).colorScheme.onSurface,
-            ),
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, name),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    if (value != null && mounted && item.editable) {
-      _update(() => item.filename = value.trim());
-    }
-  }
 
   List<Widget> _itemActions(
     BuildContext context,
@@ -736,4 +680,107 @@ extension _Downloads on _OniOnDlpState {
         icon: const Icon(Icons.folder_open),
       ),
   ];
+}
+
+class _InlineFilename extends StatefulWidget {
+  const _InlineFilename({
+    required this.title,
+    required this.editable,
+    required this.maxLines,
+    required this.onSaved,
+    super.key,
+  });
+  final String title;
+  final bool editable;
+  final int maxLines;
+  final ValueChanged<String> onSaved;
+
+  @override
+  State<_InlineFilename> createState() => _InlineFilenameState();
+}
+
+class _InlineFilenameState extends State<_InlineFilename> {
+  final _controller = TextEditingController();
+  final _focus = FocusNode();
+  bool _editing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() {
+      if (!_focus.hasFocus && _editing) _finish(save: true);
+    });
+  }
+
+  void _finish({required bool save}) {
+    if (!_editing) return;
+    setState(() => _editing = false);
+    final value = _controller.text.trim();
+    if (save && widget.editable && value != widget.title) widget.onSaved(value);
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const style = TextStyle(fontSize: 16, fontWeight: FontWeight.w600);
+    if (_editing && widget.editable) {
+      return CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.escape): () =>
+              _finish(save: false),
+        },
+        child: TextField(
+          controller: _controller,
+          focusNode: _focus,
+          autofocus: true,
+          style: style,
+          decoration: const InputDecoration(isDense: true),
+          onSubmitted: (_) => _finish(save: true),
+        ),
+      );
+    }
+    return Tooltip(
+      message: widget.editable ? 'Rename' : widget.title,
+      child: InkWell(
+        mouseCursor: widget.editable
+            ? SystemMouseCursors.text
+            : SystemMouseCursors.basic,
+        onTap: widget.editable
+            ? () {
+                _controller.value = TextEditingValue(
+                  text: widget.title,
+                  selection: TextSelection(
+                    baseOffset: 0,
+                    extentOffset: widget.title.length,
+                  ),
+                );
+                setState(() => _editing = true);
+              }
+            : null,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                widget.title,
+                maxLines: widget.maxLines,
+                overflow: TextOverflow.ellipsis,
+                style: style,
+              ),
+            ),
+            if (widget.editable) ...[
+              const SizedBox(width: 8),
+              const Icon(Icons.edit_outlined, size: 15),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }

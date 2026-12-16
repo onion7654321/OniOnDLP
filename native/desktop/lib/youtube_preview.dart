@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_core/webview_core.dart';
 
+import 'preview.dart' show PreviewVisibility;
 import 'queue.dart' show timestamp;
 
 const _origin = 'https://io.github.onion7654321.oniondlp';
@@ -15,12 +16,20 @@ class YouTubePreviewDialog extends StatefulWidget {
     required this.title,
     required this.videoId,
     required this.canUseDirectPreview,
+    this.onClose,
+    this.onDirectPreview,
+    this.position,
+    this.onPosition,
     super.key,
   });
 
   final String title;
   final String videoId;
   final bool canUseDirectPreview;
+  final VoidCallback? onClose;
+  final VoidCallback? onDirectPreview;
+  final Duration? position;
+  final ValueChanged<Duration>? onPosition;
 
   @override
   State<YouTubePreviewDialog> createState() => _YouTubePreviewDialogState();
@@ -32,6 +41,32 @@ class _YouTubePreviewDialogState extends State<YouTubePreviewDialog> {
   bool _ready = false;
   bool _copied = false;
   String? _error;
+  bool _visible = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = PreviewVisibility.of(context);
+    if (_visible && !visible) {
+      _copied = false;
+      if (_ready) unawaited(_pause());
+    }
+    _visible = visible;
+  }
+
+  Future<void> _pause() async {
+    try {
+      final value = await _controller.evaluateJavaScript('pausePreview()');
+      final seconds = double.tryParse(value ?? '');
+      if (seconds != null && seconds.isFinite && seconds >= 0) {
+        widget.onPosition?.call(
+          Duration(milliseconds: (seconds * 1000).round()),
+        );
+      }
+    } on PlatformException {
+      // The native view may have closed while the request was pending.
+    }
+  }
 
   @override
   void initState() {
@@ -45,6 +80,8 @@ class _YouTubePreviewDialogState extends State<YouTubePreviewDialog> {
         'enablejsapi': '1',
         'origin': _origin,
         'playsinline': '1',
+        if ((widget.position?.inSeconds ?? 0) > 0)
+          'start': '${widget.position!.inSeconds}',
       });
       await _controller.setBackgroundColor(Colors.black);
       await _controller.setJavaScriptMode(JavaScriptMode.unrestricted);
@@ -71,6 +108,11 @@ function onYouTubeIframeAPIReady() {
     }
   });
 }
+function pausePreview() {
+  const time = previewTime();
+  if (player && typeof player.pauseVideo === 'function') player.pauseVideo();
+  return time;
+}
 function previewTime() {
   return player && typeof player.getCurrentTime === 'function'
     ? player.getCurrentTime() : null;
@@ -92,6 +134,7 @@ function previewTime() {
     while (mounted && _error == null) {
       await Future<void>.delayed(const Duration(seconds: 1));
       if (!mounted) return;
+      if (!_visible) continue;
       String? status;
       try {
         status = await _controller
@@ -134,7 +177,7 @@ function previewTime() {
       final seconds = double.tryParse(time ?? '');
       if (seconds == null || !seconds.isFinite || seconds < 0) return;
       await Clipboard.setData(ClipboardData(text: timestamp(seconds.floor())));
-      if (mounted) setState(() => _copied = true);
+      if (mounted && _visible) setState(() => _copied = true);
     } on PlatformException {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -169,7 +212,8 @@ function previewTime() {
       actions: [
         if (error != null && widget.canUseDirectPreview)
           TextButton(
-            onPressed: () => Navigator.pop(context, true),
+            onPressed:
+                widget.onDirectPreview ?? () => Navigator.pop(context, true),
             child: const Text('Use local player'),
           ),
         if (error == null)
@@ -182,7 +226,7 @@ function previewTime() {
           style: TextButton.styleFrom(
             foregroundColor: Theme.of(context).colorScheme.onSurface,
           ),
-          onPressed: () => Navigator.pop(context),
+          onPressed: widget.onClose ?? () => Navigator.pop(context),
           child: const Text('Close'),
         ),
       ],

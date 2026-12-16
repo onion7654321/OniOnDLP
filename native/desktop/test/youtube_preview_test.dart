@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:oniondlp/youtube_preview.dart';
+import 'package:oniondlp/preview.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -15,16 +16,23 @@ void main() {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     Map<Object?, Object?>? creation;
     String? clipboard;
+    var mounts = 0;
+    var pauses = 0;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
       call,
     ) async {
       if (call.method == 'create') {
+        mounts++;
         creation = call.arguments as Map<Object?, Object?>;
         return 0;
       }
       if (call.method == 'runJavaScriptReturningResult') {
         final arguments = call.arguments as Map<Object?, Object?>;
-        return arguments['script'] == 'previewTime()' ? '83.75' : 'ready';
+        if (arguments['script'] == 'pausePreview()') pauses++;
+        return switch (arguments['script']) {
+          'pausePreview()' || 'previewTime()' => '83.75',
+          _ => 'ready',
+        };
       }
       return null;
     });
@@ -49,15 +57,21 @@ void main() {
       );
     });
 
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: YouTubePreviewDialog(
-          title: 'Video preview',
-          videoId: 'abcdefghijk',
-          canUseDirectPreview: true,
+    Widget preview(bool visible) => MaterialApp(
+      home: Visibility(
+        visible: visible,
+        maintainState: true,
+        child: PreviewVisibility(
+          visible: visible,
+          child: const YouTubePreviewDialog(
+            title: 'Video preview',
+            videoId: 'abcdefghijk',
+            canUseDirectPreview: true,
+          ),
         ),
       ),
     );
+    await tester.pumpWidget(preview(true));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(creation?['initialHtml'], contains('/embed/abcdefghijk'));
@@ -73,6 +87,12 @@ void main() {
     await tester.pump();
     expect(clipboard, '00:01:23');
     expect(find.text('Timestamp copied'), findsOneWidget);
+
+    await tester.pumpWidget(preview(false));
+    await tester.pumpWidget(preview(true));
+    expect(mounts, 1);
+    expect(pauses, 1);
+    expect(find.text('Copy timestamp'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 2));
