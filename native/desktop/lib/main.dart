@@ -314,8 +314,8 @@ class _OniOnDlpState extends State<OniOnDlp> {
     final file = _existing(item.files);
     final source = item.preview;
     final youtubeId = item.youtubeId;
-    final isYouTube = file == null && youtubeId != null && !direct;
-    final key = '${item.id}|${file ?? (isYouTube ? 'youtube' : 'direct')}';
+    final isYouTube = youtubeId != null && !direct;
+    final key = '${item.id}|${isYouTube ? 'youtube' : file ?? 'direct'}';
     if (_previewKey == key) {
       _update(() => _previewVisible = true);
       _focusPreview();
@@ -335,7 +335,7 @@ class _OniOnDlpState extends State<OniOnDlp> {
             key: previewKey,
             title: item.displayName,
             videoId: youtubeId,
-            canUseDirectPreview: initial != null,
+            canUseDirectPreview: file != null || source != null,
             position: item.previewPosition,
             onPosition: (value) => item.previewPosition = value,
             onClose: _hidePreview,

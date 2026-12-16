@@ -1,6 +1,6 @@
 import 'dart:async';
+import 'dart:io';
 
-// The desktop app uses the Flutter SDK's Material widgets.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -134,7 +134,16 @@ class _PreviewDialogState extends State<PreviewDialog> {
     try {
       MediaKit.ensureInitialized();
       final player = _player = Player();
-      setState(() => _video = VideoController(player));
+      final localOnWindows = Platform.isWindows && _source.uri.scheme == 'file';
+      setState(
+        () => _video = VideoController(
+          player,
+          configuration: VideoControllerConfiguration(
+            enableHardwareAcceleration: !localOnWindows,
+            hwdec: localOnWindows ? 'no' : null,
+          ),
+        ),
+      );
       await _load(player, _source, play: true, position: widget.position);
     } catch (_) {
       if (mounted) setState(() => _error = 'Could not play this preview.');
@@ -180,7 +189,12 @@ class _PreviewDialogState extends State<PreviewDialog> {
           platform is NativePlayer &&
           await platform.getProperty('seekable') == 'yes' &&
           mounted) {
-        await player.seek(position);
+        final length = player.state.duration;
+        await player.seek(
+          length > Duration.zero && position >= length
+              ? Duration.zero
+              : position,
+        );
       }
       if (mounted && play && _visible) await player.play();
     } finally {
@@ -340,24 +354,25 @@ class _PreviewDialogState extends State<PreviewDialog> {
             SizedBox(width: 38, child: Text('${_volume.round()}%')),
           ],
         ),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text('Quality'),
-            const SizedBox(width: 8),
-            DropdownButton<PreviewSource>(
-              value: _source,
-              dropdownColor: colors.surface,
-              items: [
-                for (final source in qualities)
-                  DropdownMenuItem(value: source, child: Text(source.label)),
-              ],
-              onChanged: !_loading && widget.sources.length > 1
-                  ? (source) => _changeQuality(player, source)
-                  : null,
-            ),
-          ],
-        ),
+        if (qualities.length > 1)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Quality'),
+              const SizedBox(width: 8),
+              DropdownButton<PreviewSource>(
+                value: _source,
+                dropdownColor: colors.surface,
+                items: [
+                  for (final source in qualities)
+                    DropdownMenuItem(value: source, child: Text(source.label)),
+                ],
+                onChanged: enabled
+                    ? (source) => _changeQuality(player, source)
+                    : null,
+              ),
+            ],
+          ),
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -389,6 +404,19 @@ class _PreviewDialogState extends State<PreviewDialog> {
     );
   }
 
+  Future<void> _togglePlayback(Player player) async {
+    final state = player.state;
+    if (!state.playing &&
+        (state.completed ||
+            (state.duration > Duration.zero &&
+                state.position >= state.duration))) {
+      await player.seek(Duration.zero);
+      await player.play();
+      return;
+    }
+    await player.playOrPause();
+  }
+
   Widget _controls(Player player) => StreamBuilder<Duration>(
     stream: player.stream.duration,
     initialData: player.state.duration,
@@ -409,7 +437,7 @@ class _PreviewDialogState extends State<PreviewDialog> {
               builder: (context, playing) => IconButton(
                 tooltip: playing.data == true ? 'Pause' : 'Play',
                 onPressed: !_loading && _error == null
-                    ? player.playOrPause
+                    ? () => _togglePlayback(player)
                     : null,
                 icon: Icon(
                   playing.data == true ? Icons.pause : Icons.play_arrow,

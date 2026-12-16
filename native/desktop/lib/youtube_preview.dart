@@ -64,7 +64,7 @@ class _YouTubePreviewDialogState extends State<YouTubePreviewDialog> {
         );
       }
     } on PlatformException {
-      // The native view may have closed while the request was pending.
+      // The player may already be closed.
     }
   }
 
@@ -121,7 +121,7 @@ function previewTime() {
 <script src="https://www.youtube.com/iframe_api" onerror="previewStatus = 'unavailable'"></script>
 ''', baseUrl: _page);
       if (!mounted) return;
-      // Configure the initial document before the native view snapshots it.
+      // Set the page before mounting WebView.
       setState(() => _configured = true);
       await _watchPlayer();
     } catch (_) {
@@ -143,9 +143,9 @@ function previewTime() {
             )
             .timeout(const Duration(seconds: 2));
       } on PlatformException {
-        // JavaScript may be unavailable while the document is loading.
+        // The page is still loading.
       } on TimeoutException {
-        // Retry when the web process is ready.
+        // Try again on the next tick.
       }
       if (!mounted) return;
       switch (status) {
