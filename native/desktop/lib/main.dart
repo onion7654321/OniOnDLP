@@ -300,6 +300,12 @@ class _OniOnDlpState extends State<OniOnDlp> {
     _update(() => _previewVisible = false);
   }
 
+  void _focusPreview() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _previewVisible) _previewFocus.requestFocus();
+    });
+  }
+
   void _openPreview(
     BuildContext context,
     MediaItem item, {
