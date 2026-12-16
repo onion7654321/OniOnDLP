@@ -90,12 +90,12 @@ class MediaItem {
   Fields? preview;
   String error = '';
   String diagnostic = '';
+  Duration? previewPosition;
   String filename = '';
   String start = '';
   String end = '';
   String outputFolder = '';
   bool collapsed;
-  bool showQualities = false;
   int? duration;
   double progress = 0;
   List<int> resolutions = [];
@@ -145,7 +145,7 @@ class DownloadQueue extends ChangeNotifier {
   final _running = <MediaItem>{};
   final _queued = <MediaItem>[];
   final _activePaths = <String>{};
-  final _avoidReadding = <String>{};
+  final linkUrls = <String, String>{};
   bool compact = false;
   bool _disposed = false;
   int _checking = 0;
@@ -174,18 +174,30 @@ class DownloadQueue extends ChangeNotifier {
       final rows = await core.request('links', {'text': text}) as List;
       if (_disposed || revision != _edit) return;
       final links = rows.map(fields).toList();
-      final enabled = links.where((row) => row['enabled'] == true).toList();
+      linkUrls
+        ..clear()
+        ..addEntries(
+          links.map(
+            (row) => MapEntry(
+              row['original'] as String? ?? row['url'] as String,
+              row['url'] as String,
+            ),
+          ),
+        );
+      final enabled = {
+        for (final row in links)
+          if (row['enabled'] == true) row['url']: row,
+      }.values.toList();
       final disabled = links
           .where((row) => row['enabled'] != true)
           .map((row) => row['source'])
           .toSet();
       final shown = enabled.take(80);
       final current = shown.map((row) => row['url'] as String).toSet();
-      _avoidReadding.retainAll(current);
       for (final item in items.toList()) {
         if (!current.contains(item.url) && item.editable) _remove(item);
       }
-      final known = {..._avoidReadding, ...items.map((item) => item.url)};
+      final known = items.map((item) => item.url).toSet();
       for (final link in shown) {
         if (known.add(link['url'] as String)) {
           final item = MediaItem(link, compact);
@@ -290,7 +302,6 @@ class DownloadQueue extends ChangeNotifier {
       item.outputFolder = folder;
       item.files = [];
       item.progress = 0;
-      item.showQualities = false;
       _schedule(item);
     } on FormatException catch (error) {
       report(error.message, error: true);
@@ -448,11 +459,21 @@ class DownloadQueue extends ChangeNotifier {
     ]);
   }
 
-  void remove(MediaItem item) {
-    if (item.running || item.pending || item.stopped) return;
-    _avoidReadding.add(item.url);
+  Future<bool> remove(MediaItem item, VoidCallback markDeleted) async {
+    if (!items.contains(item) ||
+        item.control != null ||
+        item.status == 'Cancelling...') {
+      return false;
+    }
+    if (item.running || item.pending || item.stopped) {
+      await cancel(item);
+      if (item.stopped) return false;
+    }
+    if (_disposed || !items.contains(item)) return false;
+    markDeleted();
     _remove(item);
     _changed();
+    return true;
   }
 
   void _remove(MediaItem item) {

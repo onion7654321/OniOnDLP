@@ -16,9 +16,7 @@ extension _Preferences on _OniOnDlpState {
           ),
           actions: [
             TextButton(
-              style: TextButton.styleFrom(
-                foregroundColor: Theme.of(context).colorScheme.onSurface,
-              ),
+              style: TextButton.styleFrom(foregroundColor: _foreground),
               onPressed: () => Navigator.pop(context),
               child: const Text('Close'),
             ),
@@ -191,20 +189,86 @@ extension _Preferences on _OniOnDlpState {
     }
   }
 
-  Widget _settingSwitch(String label, bool value, ValueChanged<bool> change) {
-    return MergeSemantics(
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(label),
-          const SizedBox(width: 12),
-          Switch(value: value, onChanged: change),
-        ],
-      ),
+  Widget _settingSwitch(
+    String label,
+    bool value,
+    ValueChanged<bool> change, {
+    String? help,
+  }) => MergeSemantics(
+    child: Row(
+      children: [
+        Switch(value: value, onChanged: change),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: const TextStyle(fontSize: 13)),
+              if (help != null) ...[
+                const SizedBox(height: 3),
+                _settingHint(help),
+              ],
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _settingHint(String text) =>
+      Text(text, style: TextStyle(fontSize: 11, color: _muted));
+
+  Widget _settingsCard(String title, List<Widget> children) => _box(
+    Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 18,
+      children: [
+        Text(
+          title,
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        ...children,
+      ],
+    ),
+    padding: 23,
+  );
+
+  Widget _choiceButton(
+    String label,
+    bool selected,
+    VoidCallback onPressed, {
+    IconData? icon,
+  }) {
+    final style = selected
+        ? FilledButton.styleFrom(
+            backgroundColor: accent,
+            foregroundColor: Colors.white,
+            textStyle: const TextStyle(fontFamily: 'Inter', fontSize: 13),
+          )
+        : OutlinedButton.styleFrom(
+            foregroundColor: _foreground,
+            side: BorderSide(color: _border),
+            textStyle: const TextStyle(fontFamily: 'Inter', fontSize: 13),
+          );
+    final child = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (icon != null) ...[Icon(icon, size: 17), const SizedBox(width: 8)],
+        Text(label),
+      ],
     );
+    return selected
+        ? FilledButton(onPressed: onPressed, style: style, child: child)
+        : OutlinedButton(onPressed: onPressed, style: style, child: child);
   }
 
   Widget _toolRow(String name) {
+    final label = switch (name) {
+      'ffmpeg' => 'FFmpeg',
+      'ffprobe' => 'FFprobe',
+      'deno' => 'Deno',
+      _ => name,
+    };
     final item = _tools?[name] as Map?;
     final path = item?['path'] as String?;
     final installed = _installedToolVersion(name);
@@ -234,17 +298,25 @@ extension _Preferences on _OniOnDlpState {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(width: 75, child: Text(name)),
+          Icon(
+            path == null ? Icons.error_outline : Icons.check_circle,
+            size: 15,
+            color: path == null ? _muted : success,
+          ),
+          const SizedBox(width: 8),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(detail, style: TextStyle(fontSize: 12, color: _muted)),
-                if (path != null)
-                  SelectableText(
-                    path,
-                    style: TextStyle(fontSize: 12, color: _muted),
-                  ),
+                SelectableText(
+                  '$label: ${path ?? 'Not found'}',
+                  style: const TextStyle(fontSize: 11),
+                ),
+                if (_downloadingTool == group ||
+                    ready != null ||
+                    _toolDownloadErrors[group] != null ||
+                    update)
+                  Text(detail, style: TextStyle(fontSize: 11, color: _muted)),
               ],
             ),
           ),
@@ -265,181 +337,216 @@ extension _Preferences on _OniOnDlpState {
     if (settings.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
+    final browser =
+        const [
+          'none',
+          'chrome',
+          'edge',
+          'firefox',
+          'brave',
+        ].contains(settings['cookies_browser'])
+        ? settings['cookies_browser'] as String
+        : 'none';
     return ListView(
       key: const PageStorageKey('settings'),
       children: [
-        _box(
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        _settingsCard('Downloads', [
+          _pathSetting('Default folder', 'download_dir'),
+          _settingSwitch(
+            'Ask where to save',
+            settings['ask_folder'] == true,
+            (value) => _save({'ask_folder': value}),
+            help: 'Choose once per batch.',
+          ),
+          Wrap(
+            spacing: 20,
+            runSpacing: 19,
             children: [
-              _label('APPEARANCE'),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 10,
-                children: [
-                  ChoiceChip(
-                    label: const Text('Light'),
-                    avatar: const Icon(Icons.light_mode_outlined, size: 16),
-                    selected: !_dark,
-                    onSelected: (_) => _save({'theme': 'light'}),
-                  ),
-                  ChoiceChip(
-                    label: const Text('Dark'),
-                    avatar: const Icon(Icons.dark_mode_outlined, size: 16),
-                    selected: _dark,
-                    onSelected: (_) => _save({'theme': 'dark'}),
-                  ),
-                ],
+              _numberSetting('Max file size (MB)', 'max_size_mb'),
+              _numberSetting(
+                'Concurrent downloads',
+                'parallel_jobs',
+                min: 1,
+                max: 5,
+              ),
+              _numberSetting('Playlist video limit', 'playlist_max_videos'),
+              _numberSetting(
+                'Stream limit (minutes)',
+                'stream_limit_minutes',
+                min: 1,
               ),
             ],
           ),
-        ),
-        const SizedBox(height: 12),
-        _box(
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        ]),
+        const SizedBox(height: 18),
+        _settingsCard('Appearance', [
+          Wrap(
+            spacing: 14,
+            runSpacing: 8,
             children: [
-              _label('DOWNLOADS'),
-              const SizedBox(height: 12),
-              _pathSetting('Download folder', 'download_dir'),
-              const SizedBox(height: 12),
-              _settingSwitch(
-                'Ask for a folder before downloading',
-                settings['ask_folder'] == true,
-                (value) => _save({'ask_folder': value}),
+              _choiceButton(
+                'Dark',
+                _dark,
+                () => _save({'theme': 'dark'}),
+                icon: Icons.dark_mode_outlined,
               ),
-              const SizedBox(height: 8),
-              _settingSwitch(
-                'Video preview',
-                settings['video_preview'] == true,
-                (value) => _save({'video_preview': value}),
-              ),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                children: [
-                  _numberSetting(
-                    'Parallel jobs',
-                    'parallel_jobs',
-                    min: 1,
-                    max: 5,
-                  ),
-                  _numberSetting('Size limit (MB)', 'max_size_mb'),
-                  _numberSetting('Playlist item limit', 'playlist_max_videos'),
-                  _numberSetting(
-                    'Stream limit (min)',
-                    'stream_limit_minutes',
-                    min: 1,
-                  ),
-                ],
+              _choiceButton(
+                'Light',
+                !_dark,
+                () => _save({'theme': 'light'}),
+                icon: Icons.light_mode_outlined,
               ),
             ],
           ),
-        ),
-        const SizedBox(height: 12),
-        _box(
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  _label('TOOLS'),
-                  const Spacer(),
-                  IconButton(
-                    tooltip: 'Check for updates',
-                    onPressed: _checkingForUpdates ? null : _checkForUpdates,
-                    icon: const Icon(Icons.refresh),
-                  ),
-                ],
+        ]),
+        const SizedBox(height: 18),
+        _settingsCard('Video playback', [
+          _settingSwitch(
+            'Enable video preview',
+            settings['video_preview'] == true,
+            (value) => _save({'video_preview': value}),
+            help:
+                'Adds Play buttons. Playback requires a compatible video stream.',
+          ),
+        ]),
+        const SizedBox(height: 18),
+        _settingsCard('Tools & updates', [
+          _settingSwitch(
+            'Check for updates on startup',
+            settings['check_updates'] != false,
+            (value) => _save({'check_updates': value}),
+          ),
+          TextButton.icon(
+            onPressed: _checkingForUpdates ? null : _checkForUpdates,
+            icon: const Icon(Icons.refresh, size: 17),
+            label: Text(_checkingForUpdates ? 'Checking…' : 'Check now'),
+          ),
+          _settingHint(
+            'New versions download automatically. Click Update to install them.',
+          ),
+          _pathSetting('Tools folder', 'tools_dir', refresh: true),
+          _pathSetting('FFmpeg folder', 'ffmpeg_dir', refresh: true),
+          _pathSetting('Deno folder', 'deno_dir', refresh: true),
+          if (_tools != null)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [for (final name in toolNames) _toolRow(name)],
+            )
+          else
+            _settingHint('Checking tools…'),
+          const Divider(height: 8),
+          const Text(
+            'Browser session (optional)',
+            style: TextStyle(fontSize: 13),
+          ),
+          _settingHint(
+            'Off by default. Public videos do not need browser cookies.',
+          ),
+          _settingSwitch(
+            'Use browser cookies for restricted videos',
+            settings['use_browser_cookies'] == true,
+            (value) => _save({'use_browser_cookies': value}),
+          ),
+          SizedBox(
+            width: 230,
+            child: DropdownButtonFormField<String>(
+              key: ValueKey('cookies-browser-$browser'),
+              initialValue: browser,
+              style: TextStyle(fontFamily: 'Inter', color: _foreground),
+              dropdownColor: _card,
+              decoration: const InputDecoration(
+                contentPadding: EdgeInsets.symmetric(
+                  horizontal: 15,
+                  vertical: 15,
+                ),
               ),
-              _pathSetting('Tools folder', 'tools_dir', refresh: true),
-              const SizedBox(height: 8),
-              _pathSetting('FFmpeg folder', 'ffmpeg_dir', refresh: true),
-              const SizedBox(height: 8),
-              _pathSetting('Deno folder', 'deno_dir', refresh: true),
-              const SizedBox(height: 12),
-              if (_tools != null)
-                for (final name in toolNames) _toolRow(name)
-              else
+              items: [
+                for (final (value, label) in [
+                  ('none', 'Off'),
+                  ('chrome', 'Chrome'),
+                  ('edge', 'Edge'),
+                  ('firefox', 'Firefox'),
+                  ('brave', 'Brave'),
+                ])
+                  DropdownMenuItem(value: value, child: Text(label)),
+              ],
+              onChanged: (value) => _save({'cookies_browser': value}),
+            ),
+          ),
+          _settingHint(
+            'If your browser is open, it may lock its cookie database. Switch off, close the browser, or use a Netscape cookies.txt file.',
+          ),
+          _pathSetting(
+            'Optional cookies.txt file',
+            'cookies_file',
+            chooseFile: true,
+          ),
+          const Divider(height: 8),
+          SizedBox(
+            width: 340,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _settingHint('App update feed (HTTPS)'),
+                const SizedBox(height: 8),
+                TextFormField(
+                  key: ValueKey(settings['app_update_manifest']),
+                  initialValue:
+                      settings['app_update_manifest'] as String? ?? '',
+                  style: const TextStyle(fontSize: 14),
+                  decoration: const InputDecoration(
+                    hintText: 'Default: GitHub Releases',
+                    contentPadding: EdgeInsets.all(15),
+                  ),
+                  onFieldSubmitted: (text) async {
+                    final value = text.trim();
+                    final uri = Uri.tryParse(value);
+                    if (value.isNotEmpty &&
+                        (uri == null ||
+                            uri.scheme != 'https' ||
+                            !uri.hasAuthority ||
+                            uri.userInfo.isNotEmpty)) {
+                      _queue.report(
+                        'App update feed must use HTTPS.',
+                        error: true,
+                      );
+                      return;
+                    }
+                    await _save({'app_update_manifest': value});
+                    if (mounted) await _checkForUpdates();
+                  },
+                ),
+              ],
+            ),
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'OniOnDLP ${buildVersion.isEmpty ? 'development build' : buildVersion}',
+                  style: TextStyle(fontSize: 11, color: _muted),
+                ),
+              ),
+              if (_appUpdate case final update?)
+                TextButton(
+                  onPressed: () => _openRelease(update.url),
+                  child: Text('View ${update.version} release'),
+                )
+              else if (buildVersion.isNotEmpty)
                 Text(
-                  _checkingForUpdates
-                      ? 'Checking tools…'
-                      : 'Tool details unavailable.',
-                  style: TextStyle(fontSize: 12, color: _muted),
+                  _appCheckFailed
+                      ? 'Update check unavailable'
+                      : _checkingForUpdates
+                      ? 'Checking…'
+                      : _updateRevision == 0
+                      ? 'Not checked'
+                      : 'No newer release',
+                  style: TextStyle(fontSize: 11, color: _muted),
                 ),
-              const Divider(height: 24),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'OniOnDLP ${buildVersion.isEmpty ? 'development build' : buildVersion}',
-                    ),
-                  ),
-                  if (_appUpdate case final update?)
-                    TextButton(
-                      onPressed: () => _openRelease(update.url),
-                      child: Text('View ${update.version} release'),
-                    )
-                  else if (buildVersion.isNotEmpty)
-                    Text(
-                      _checkingForUpdates
-                          ? 'Checking…'
-                          : _appCheckFailed
-                          ? 'Update check unavailable'
-                          : 'No newer release',
-                      style: TextStyle(fontSize: 12, color: _muted),
-                    ),
-                ],
-              ),
             ],
           ),
-        ),
-        const SizedBox(height: 12),
-        _box(
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _label('COOKIES'),
-              const SizedBox(height: 8),
-              _settingSwitch(
-                'Use browser cookies',
-                settings['use_browser_cookies'] == true,
-                (value) => _save({'use_browser_cookies': value}),
-              ),
-              if (settings['use_browser_cookies'] == true)
-                SizedBox(
-                  width: 230,
-                  child: DropdownButtonFormField<String>(
-                    initialValue:
-                        const [
-                          'none',
-                          'chrome',
-                          'edge',
-                          'firefox',
-                          'brave',
-                        ].contains(settings['cookies_browser'])
-                        ? settings['cookies_browser'] as String
-                        : 'none',
-                    decoration: const InputDecoration(labelText: 'Browser'),
-                    items: [
-                      for (final browser in [
-                        'none',
-                        'chrome',
-                        'edge',
-                        'firefox',
-                        'brave',
-                      ])
-                        DropdownMenuItem(value: browser, child: Text(browser)),
-                    ],
-                    onChanged: (value) => _save({'cookies_browser': value}),
-                  ),
-                ),
-              const SizedBox(height: 10),
-              _pathSetting('Cookies file', 'cookies_file', chooseFile: true),
-            ],
-          ),
-        ),
+        ]),
+        const SizedBox(height: 18),
       ],
     );
   }
@@ -450,45 +557,88 @@ extension _Preferences on _OniOnDlpState {
     bool refresh = false,
     bool chooseFile = false,
   }) {
-    final value = _queue.settings[key] as String? ?? '';
+    final saved = _queue.settings[key] as String? ?? '';
+    final tool = switch (key) {
+      'tools_dir' => 'yt-dlp',
+      'ffmpeg_dir' => 'ffmpeg',
+      'deno_dir' => 'deno',
+      _ => null,
+    };
+    final detected = (_tools?[tool] as Map?)?['path'] as String?;
+    final value = saved.isNotEmpty || detected == null
+        ? saved
+        : p.dirname(detected);
     Future<void> save(String value) async {
       await _save({key: value.trim()});
       if (refresh && mounted) await _checkForUpdates();
     }
 
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(
-          child: TextFormField(
-            key: ValueKey('$key:$value'),
-            initialValue: value,
-            decoration: InputDecoration(labelText: label),
-            onFieldSubmitted: save,
-          ),
-        ),
-        IconButton(
-          tooltip: 'Browse $label',
-          icon: const Icon(Icons.folder_open),
-          onPressed: () async {
-            try {
-              final path = chooseFile
-                  ? (await openFile(
-                      acceptedTypeGroups: [
-                        XTypeGroup(
-                          label: 'Cookies',
-                          extensions: const ['txt'],
-                          uniformTypeIdentifiers: const ['public.plain-text'],
-                        ),
-                      ],
-                    ))?.path
-                  : await getDirectoryPath(
-                      initialDirectory: value.isEmpty ? null : value,
-                    );
-              if (path != null && mounted) await save(path);
-            } catch (error) {
-              if (mounted) _queue.report(error.toString(), error: true);
-            }
-          },
+        if (!chooseFile) ...[_settingHint(label), const SizedBox(height: 8)],
+        Row(
+          children: [
+            Expanded(
+              child: TextFormField(
+                key: ValueKey('$key:$value'),
+                initialValue: value,
+                style: const TextStyle(fontSize: 14),
+                decoration: InputDecoration(
+                  hintText: chooseFile
+                      ? label
+                      : tool != null
+                      ? 'Auto-detect'
+                      : null,
+                  contentPadding: const EdgeInsets.all(15),
+                ),
+                onFieldSubmitted: save,
+              ),
+            ),
+            const SizedBox(width: 12),
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _foreground,
+                side: BorderSide(color: _border),
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                textStyle: const TextStyle(fontFamily: 'Inter', fontSize: 13),
+              ),
+              onPressed: () async {
+                try {
+                  final path = chooseFile
+                      ? (await openFile(
+                          acceptedTypeGroups: [
+                            XTypeGroup(
+                              label: 'Cookies',
+                              extensions: const ['txt'],
+                              uniformTypeIdentifiers: const [
+                                'public.plain-text',
+                              ],
+                            ),
+                          ],
+                        ))?.path
+                      : await getDirectoryPath(
+                          initialDirectory: value.isEmpty ? null : value,
+                        );
+                  if (path != null && mounted) await save(path);
+                } catch (error) {
+                  if (mounted) _queue.report(error.toString(), error: true);
+                }
+              },
+              child: Text(chooseFile ? 'Browse file' : 'Browse'),
+            ),
+            if (chooseFile) ...[
+              const SizedBox(width: 12),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: _foreground,
+                  side: BorderSide(color: _border),
+                ),
+                onPressed: value.isEmpty ? null : () => save(''),
+                child: const Text('Clear'),
+              ),
+            ],
+          ],
         ),
       ],
     );
@@ -497,22 +647,32 @@ extension _Preferences on _OniOnDlpState {
   Widget _numberSetting(String label, String key, {int min = 0, int? max}) {
     final value = _queue.settings[key] as int;
     return SizedBox(
-      width: 174,
-      child: TextFormField(
-        initialValue: value.toString(),
-        keyboardType: TextInputType.number,
-        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-        decoration: InputDecoration(labelText: label),
-        onFieldSubmitted: (text) {
-          final number = int.tryParse(text);
-          if (number != null &&
-              number >= min &&
-              (max == null || number <= max)) {
-            unawaited(_save({key: number}));
-          } else {
-            _queue.report('Enter a valid value for $label.', error: true);
-          }
-        },
+      width: 220,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _settingHint(label),
+          const SizedBox(height: 8),
+          TextFormField(
+            initialValue: value.toString(),
+            keyboardType: TextInputType.number,
+            style: const TextStyle(fontSize: 14),
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            decoration: const InputDecoration(
+              contentPadding: EdgeInsets.all(15),
+            ),
+            onFieldSubmitted: (text) {
+              final number = int.tryParse(text);
+              if (number != null &&
+                  number >= min &&
+                  (max == null || number <= max)) {
+                unawaited(_save({key: number}));
+              } else {
+                _queue.report('Enter a valid value for $label.', error: true);
+              }
+            },
+          ),
+        ],
       ),
     );
   }

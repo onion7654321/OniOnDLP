@@ -1,6 +1,6 @@
 import 'dart:async';
+import 'dart:io';
 
-// The desktop app uses the Flutter SDK's Material widgets.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -47,17 +47,41 @@ class PreviewSource {
   }
 }
 
+class PreviewVisibility extends InheritedWidget {
+  const PreviewVisibility({
+    required this.visible,
+    required super.child,
+    super.key,
+  });
+  final bool visible;
+  static bool of(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<PreviewVisibility>()
+          ?.visible ??
+      true;
+
+  @override
+  bool updateShouldNotify(PreviewVisibility oldWidget) =>
+      visible != oldWidget.visible;
+}
+
 class PreviewDialog extends StatefulWidget {
   const PreviewDialog({
     required this.title,
     required this.sources,
     this.live = false,
+    this.onClose,
+    this.position,
+    this.onPosition,
     super.key,
   }) : assert(sources.length > 0);
 
   final String title;
   final List<PreviewSource> sources;
   final bool live;
+  final VoidCallback? onClose;
+  final Duration? position;
+  final ValueChanged<Duration>? onPosition;
 
   @override
   State<PreviewDialog> createState() => _PreviewDialogState();
@@ -75,6 +99,25 @@ class _PreviewDialogState extends State<PreviewDialog> {
   String? _notice;
   bool _loading = true;
   bool _copied = false;
+  bool _visible = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = PreviewVisibility.of(context);
+    if (_visible && !visible) {
+      _copied = false;
+      final player = _player;
+      if (player != null) {
+        if (!widget.live && !_loading) {
+          widget.onPosition?.call(player.state.position);
+        }
+        unawaited(player.pause());
+      }
+    }
+    _visible = visible;
+  }
+
   double _volume = 100;
   double _audibleVolume = 100;
   double _rate = 1;
@@ -91,8 +134,17 @@ class _PreviewDialogState extends State<PreviewDialog> {
     try {
       MediaKit.ensureInitialized();
       final player = _player = Player();
-      setState(() => _video = VideoController(player));
-      await _load(player, _source, play: true);
+      final localOnWindows = Platform.isWindows && _source.uri.scheme == 'file';
+      setState(
+        () => _video = VideoController(
+          player,
+          configuration: VideoControllerConfiguration(
+            enableHardwareAcceleration: !localOnWindows,
+            hwdec: localOnWindows ? 'no' : null,
+          ),
+        ),
+      );
+      await _load(player, _source, play: true, position: widget.position);
     } catch (_) {
       if (mounted) setState(() => _error = 'Could not play this preview.');
     } finally {
@@ -137,9 +189,14 @@ class _PreviewDialogState extends State<PreviewDialog> {
           platform is NativePlayer &&
           await platform.getProperty('seekable') == 'yes' &&
           mounted) {
-        await player.seek(position);
+        final length = player.state.duration;
+        await player.seek(
+          length > Duration.zero && position >= length
+              ? Duration.zero
+              : position,
+        );
       }
-      if (mounted && play) await player.play();
+      if (mounted && play && _visible) await player.play();
     } finally {
       _loadingTracks = null;
       await tracks.cancel();
@@ -244,7 +301,7 @@ class _PreviewDialogState extends State<PreviewDialog> {
                       text: timestamp(player.state.position.inSeconds),
                     ),
                   );
-                  if (mounted) setState(() => _copied = true);
+                  if (mounted && _visible) setState(() => _copied = true);
                 },
           icon: const Icon(Icons.copy_outlined),
           label: Text(_copied ? 'Timestamp copied' : 'Copy timestamp'),
@@ -253,7 +310,7 @@ class _PreviewDialogState extends State<PreviewDialog> {
           style: TextButton.styleFrom(
             foregroundColor: Theme.of(context).colorScheme.onSurface,
           ),
-          onPressed: () => Navigator.pop(context),
+          onPressed: widget.onClose ?? () => Navigator.pop(context),
           child: const Text('Close'),
         ),
       ],
@@ -297,24 +354,25 @@ class _PreviewDialogState extends State<PreviewDialog> {
             SizedBox(width: 38, child: Text('${_volume.round()}%')),
           ],
         ),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text('Quality'),
-            const SizedBox(width: 8),
-            DropdownButton<PreviewSource>(
-              value: _source,
-              dropdownColor: colors.surface,
-              items: [
-                for (final source in qualities)
-                  DropdownMenuItem(value: source, child: Text(source.label)),
-              ],
-              onChanged: !_loading && widget.sources.length > 1
-                  ? (source) => _changeQuality(player, source)
-                  : null,
-            ),
-          ],
-        ),
+        if (qualities.length > 1)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Quality'),
+              const SizedBox(width: 8),
+              DropdownButton<PreviewSource>(
+                value: _source,
+                dropdownColor: colors.surface,
+                items: [
+                  for (final source in qualities)
+                    DropdownMenuItem(value: source, child: Text(source.label)),
+                ],
+                onChanged: enabled
+                    ? (source) => _changeQuality(player, source)
+                    : null,
+              ),
+            ],
+          ),
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -346,6 +404,19 @@ class _PreviewDialogState extends State<PreviewDialog> {
     );
   }
 
+  Future<void> _togglePlayback(Player player) async {
+    final state = player.state;
+    if (!state.playing &&
+        (state.completed ||
+            (state.duration > Duration.zero &&
+                state.position >= state.duration))) {
+      await player.seek(Duration.zero);
+      await player.play();
+      return;
+    }
+    await player.playOrPause();
+  }
+
   Widget _controls(Player player) => StreamBuilder<Duration>(
     stream: player.stream.duration,
     initialData: player.state.duration,
@@ -366,7 +437,7 @@ class _PreviewDialogState extends State<PreviewDialog> {
               builder: (context, playing) => IconButton(
                 tooltip: playing.data == true ? 'Pause' : 'Play',
                 onPressed: !_loading && _error == null
-                    ? player.playOrPause
+                    ? () => _togglePlayback(player)
                     : null,
                 icon: Icon(
                   playing.data == true ? Icons.pause : Icons.play_arrow,

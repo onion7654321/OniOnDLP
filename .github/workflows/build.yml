@@ -1,8 +1,6 @@
-name: Desktop distribution
+name: Legacy Python build
 on:
   workflow_dispatch:
-  push:
-    tags: ['v*']
 permissions:
   contents: read
 jobs:
@@ -21,9 +19,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Validate release version
-        if: startsWith(github.ref, 'refs/tags/')
-        run: python -c "import os; from app import __version__; assert os.environ['GITHUB_REF_NAME'] == 'v'+__version__"
       - name: Install Linux packaging tools
         if: runner.os == 'Linux'
         run: |
@@ -55,27 +50,3 @@ jobs:
           name: OniOnDLP-${{ matrix.platform }}
           path: release/*
           if-no-files-found: error
-  release:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: build
-    runs-on: ubuntu-22.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: OniOnDLP-*
-          path: artifacts
-      - name: Collect packages
-        run: |
-          mkdir release
-          find artifacts -type f ! -name SHA256SUMS.txt -exec cp '{}' release/ ';'
-          python scripts/release_checksums.py
-      - name: Create draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" release/* --verify-tag --draft --generate-notes --title "OniOnDLP $GITHUB_REF_NAME"

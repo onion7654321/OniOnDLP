@@ -1,5 +1,5 @@
-name: Source checks
-on: [push, pull_request]
+name: Legacy Python checks
+on: [workflow_dispatch]
 permissions:
   contents: read
 jobs:

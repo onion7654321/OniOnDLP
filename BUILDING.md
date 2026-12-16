@@ -1,3 +1,5 @@
+For Flutter + Rust builds, see [native/README.md](native/README.md). The instructions below are for the old Python/Flet app.
+
 # Building OniOnDLP
 
 ## Development

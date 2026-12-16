@@ -1,8 +1,12 @@
-name: Flutter desktop preview
+name: Flutter desktop
 
 on:
   push:
-    branches: [rewrite/flutter-rust]
+    branches: [main, fix/preview-downloads]
+    tags: ['v*']
+    paths: ['native/**', '.github/workflows/native.yml']
+  pull_request:
+    branches: [main]
     paths: ['native/**', '.github/workflows/native.yml']
   workflow_dispatch:
 
@@ -31,6 +35,12 @@ jobs:
             runner: macos-15-intel
     steps:
       - uses: actions/checkout@v4
+      - name: Check release version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version: \([^+]*\).*/\1/p' native/desktop/pubspec.yaml)
+          test -n "$version" && test "$GITHUB_REF_NAME" = "v$version"
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.3'
@@ -65,3 +75,23 @@ jobs:
           name: OniOnDLP-${{ matrix.target }}
           path: OniOnDLP-${{ matrix.target }}.*
           if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: desktop
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: OniOnDLP-*
+          merge-multiple: true
+          path: release
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes "${flags[@]}"

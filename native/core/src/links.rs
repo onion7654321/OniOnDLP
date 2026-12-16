@@ -1,12 +1,13 @@
 use crate::validate_url;
 use regex::Regex;
 use serde::Serialize;
-use std::{collections::HashSet, sync::LazyLock};
+use std::sync::LazyLock;
 use url::Url;
 
 #[derive(Serialize)]
 pub struct Link {
     pub url: Url,
+    pub original: String,
     pub source: &'static str,
     pub mode: &'static str,
     pub enabled: bool,
@@ -140,6 +141,7 @@ pub fn classify(raw: &str) -> Result<Link, &'static str> {
     }
     Ok(Link {
         url,
+        original: raw.to_owned(),
         source,
         mode,
         enabled,
@@ -154,23 +156,46 @@ pub fn extract(text: &str) -> Vec<Link> {
         LazyLock::new(|| Regex::new(r"(?i)[,，]\s*(https?://|www\.)").expect("valid separator"));
     let text = text.replace("&amp;", "&");
     let text = SEPARATOR.replace_all(&text, " ${1}");
-    let mut seen = HashSet::new();
+    static DELETED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[ \t]+\(deleted\)").expect("valid deletion marker"));
     LINKS
         .find_iter(&text)
         .filter_map(|hit| {
-            let raw = hit.as_str().trim_end_matches([
+            if DELETED.is_match(&text[hit.end()..]) {
+                return None;
+            }
+            let original = hit.as_str().trim_end_matches([
                 '.', ',', ';', ':', '!', '?', ')', ']', '}', '。', '，', '\\',
             ]);
-            let raw = if raw
+            let raw = if original
                 .get(..4)
                 .is_some_and(|prefix| prefix.eq_ignore_ascii_case("www."))
             {
-                format!("https://{raw}")
+                format!("https://{original}")
             } else {
-                raw.to_owned()
+                original.to_owned()
             };
-            classify(&raw).ok()
+            let mut link = classify(&raw).ok()?;
+            link.original = original.to_owned();
+            Some(link)
         })
-        .filter(|link| seen.insert(link.url.to_string()))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract;
+
+    #[test]
+    fn ignores_marked_links_and_keeps_the_original_spelling_for_display() {
+        let link = "https://www.youtube.com/watch?v=abcdefghijk&t=30";
+        let marked = format!("{link} (deleted)\n{link}");
+        let results = extract(&marked);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].original, link);
+        assert_eq!(
+            results[0].url.as_str(),
+            "https://www.youtube.com/watch?v=abcdefghijk"
+        );
+    }
 }
