@@ -983,12 +983,29 @@ pub fn download(
         }
         Ok((true, _)) => {
             if let Some(target) = named_target.filter(|_| job.replace) {
-                match fs::rename(&files[0], &target) {
-                    Ok(()) => {
-                        files = vec![target];
-                        result("Completed", "", &files, &log)
+                if files.len() != 1 {
+                    result(
+                        "Failed",
+                        "Expected one replacement output file; downloaded files were kept in the staging folder.",
+                        &files,
+                        &log,
+                    )
+                } else {
+                    match fs::rename(&files[0], &target) {
+                        Ok(()) => {
+                            files = vec![target];
+                            result("Completed", "", &files, &log)
+                        }
+                        Err(error) => result(
+                            "Failed",
+                            &format!(
+                                "Could not replace existing file ({error}). Downloaded file was kept at {}.",
+                                files[0].display()
+                            ),
+                            &files,
+                            &log,
+                        ),
                     }
-                    Err(error) => result("Failed", &error.to_string(), &files, &log),
                 }
             } else {
                 result("Completed", "", &files, &log)
