@@ -63,6 +63,7 @@ class _OniOnDlpState extends State<OniOnDlp> {
   bool _hadWork = false;
   bool _checkingForUpdates = false;
   bool _appCheckFailed = false;
+  String? _appCheckError;
   int _updateRevision = 0;
   Release? _appUpdate;
   Map<String, ToolRelease?> _toolUpdates = const {};
@@ -521,7 +522,7 @@ class _OniOnDlpState extends State<OniOnDlp> {
           ..addAll(failures);
       });
       if (installed == null) return;
-      await _prepareToolUpdates(latest);
+      await _prepareToolUpdates(latest, revision);
     }
 
     Future<void> checkApp() async {
@@ -535,10 +536,14 @@ class _OniOnDlpState extends State<OniOnDlp> {
         _update(() {
           _appUpdate = available;
           _appCheckFailed = false;
+          _appCheckError = null;
         });
-      } catch (_) {
+      } catch (error) {
         if (mounted && revision == _updateRevision) {
-          _update(() => _appCheckFailed = true);
+          _update(() {
+            _appCheckFailed = true;
+            _appCheckError = error.toString();
+          });
         }
       }
     }
@@ -549,11 +554,15 @@ class _OniOnDlpState extends State<OniOnDlp> {
     }
   }
 
-  Future<void> _prepareToolUpdates(Map<String, ToolRelease?> latest) async {
+  Future<void> _prepareToolUpdates(
+    Map<String, ToolRelease?> latest,
+    int revision,
+  ) async {
     try {
       final root = await _core.request('tool_update_root') as String;
+      if (!mounted || revision != _updateRevision) return;
       final cached = await findReadyToolDownloads(root);
-      if (!mounted) return;
+      if (!mounted || revision != _updateRevision) return;
       _update(() {
         _readyUpdates.removeWhere(
           (tool, prepared) => !_needsToolPackage(tool, prepared.version),
@@ -567,6 +576,7 @@ class _OniOnDlpState extends State<OniOnDlp> {
         }
       });
       for (final entry in latest.entries) {
+        if (!mounted || revision != _updateRevision) return;
         final tool = entry.key;
         final release = entry.value;
         if (release == null ||
@@ -586,20 +596,24 @@ class _OniOnDlpState extends State<OniOnDlp> {
             tool,
             release,
             onProgress: (progress) {
-              if (mounted) _update(() => _downloadProgress = progress);
+              if (mounted && revision == _updateRevision) {
+                _update(() => _downloadProgress = progress);
+              }
             },
           );
-          if (!mounted) return;
+          if (!mounted || revision != _updateRevision) return;
           _update(() => _readyUpdates[tool] = prepared);
         } catch (error) {
-          if (!mounted) return;
+          if (!mounted || revision != _updateRevision) return;
           _update(() => _toolDownloadErrors[tool] = 'Download failed. $error');
         } finally {
-          if (mounted) _update(() => _downloadingTool = null);
+          if (mounted && revision == _updateRevision) {
+            _update(() => _downloadingTool = null);
+          }
         }
       }
     } catch (error) {
-      if (mounted) {
+      if (mounted && revision == _updateRevision) {
         _queue.report('Tool updates unavailable. $error', error: true);
       }
     }

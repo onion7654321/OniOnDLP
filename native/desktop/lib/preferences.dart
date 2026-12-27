@@ -545,15 +545,22 @@ extension _Preferences on _OniOnDlpState {
                   child: Text('View ${update.version} release'),
                 )
               else if (buildVersion.isNotEmpty)
-                Text(
-                  _appCheckFailed
-                      ? 'Update check unavailable'
-                      : _checkingForUpdates
-                      ? 'Checking…'
-                      : _updateRevision == 0
-                      ? 'Not checked'
-                      : 'No newer release',
-                  style: TextStyle(fontSize: 11, color: _muted),
+                Flexible(
+                  child: Tooltip(
+                    message: _appCheckFailed ? (_appCheckError ?? '') : '',
+                    child: Text(
+                      _appCheckFailed
+                          ? 'Update check unavailable'
+                          : _checkingForUpdates
+                          ? 'Checking…'
+                          : _updateRevision == 0
+                          ? 'Not checked'
+                          : 'No newer release',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: _muted),
+                    ),
+                  ),
                 ),
             ],
           ),
