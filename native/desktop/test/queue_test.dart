@@ -37,4 +37,13 @@ void main() {
     expect(id('https://www.youtube.com/playlist?list=abcdefghijk'), isNull);
     expect(id('https://www.youtube.com/watch?v=bad'), isNull);
   });
+
+  test('normalizeFilename aligns duplicate detection with Rust safe_name', () {
+    expect(normalizeFilename('clip.mp4', 'mp4'), 'clip');
+    expect(normalizeFilename('clip', 'mp4'), 'clip');
+    expect(normalizeFilename('a:b?', 'mp4'), 'a_b_');
+    expect(normalizeFilename('a_b_', 'mp4'), 'a_b_');
+    expect(normalizeFilename('CON.mp4', 'mp4'), '_con');
+    expect(normalizeFilename('  ...  ', 'mp4'), '');
+  });
 }
