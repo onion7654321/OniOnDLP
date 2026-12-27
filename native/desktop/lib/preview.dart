@@ -284,7 +284,7 @@ class _PreviewDialogState extends State<PreviewDialog> {
                 padding: const EdgeInsets.only(top: 12),
                 child: Text(message),
               ),
-            if (player != null) ...[
+            if (player != null && _error == null) ...[
               _controls(player),
               _playbackOptions(player),
             ],

@@ -162,7 +162,16 @@ class _OniOnDlpState extends State<OniOnDlp> {
       if (!mounted) return;
       try {
         final value = await _core.request('save_settings', {'settings': patch});
-        if (mounted) _queue.setSettings(fields(value));
+        if (mounted) {
+          final updated = fields(value);
+          if (updated['video_preview'] != true && _preview != null) {
+            _previewFocus.unfocus();
+            _previewKey = null;
+            _preview = null;
+            _previewVisible = false;
+          }
+          _queue.setSettings(updated);
+        }
       } catch (error) {
         if (mounted) _queue.report(error.toString(), error: true);
       }
@@ -288,9 +297,13 @@ class _OniOnDlpState extends State<OniOnDlp> {
           _previewVisible = false;
         }
         if (text == _links.text) return;
+        final previous = _links.selection;
+        final offset = previous.isValid
+            ? previous.extentOffset.clamp(0, text.length)
+            : text.length;
         _links.value = TextEditingValue(
           text: text,
-          selection: TextSelection.collapsed(offset: text.length),
+          selection: TextSelection.collapsed(offset: offset),
         );
         _linksChanged(text);
       }),
