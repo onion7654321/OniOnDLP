@@ -180,10 +180,37 @@ class _PreviewDialogState extends State<PreviewDialog> {
       }
       if (!mounted) return;
       final audio = source.audio;
+      final platform = player.platform;
+      if (platform is NativePlayer) {
+        String? userAgent;
+        String? referrer;
+        final extraHeaders = <String>[];
+        if (audio != null) {
+          for (final entry in source.headers.entries) {
+            final key = entry.key.toLowerCase();
+            final value = entry.value;
+            if (key.contains('\n') ||
+                key.contains('\r') ||
+                value.contains('\n') ||
+                value.contains('\r')) {
+              continue;
+            }
+            if (key == 'user-agent') {
+              userAgent = value;
+            } else if (key == 'referer') {
+              referrer = value;
+            } else if (!value.contains(',')) {
+              extraHeaders.add('${entry.key}: $value');
+            }
+          }
+        }
+        await platform.setProperty('user-agent', userAgent ?? '');
+        await platform.setProperty('referrer', referrer ?? '');
+        await platform.setProperty('http-header-fields', extraHeaders.join(','));
+      }
       if (audio != null) {
         await player.setAudioTrack(AudioTrack.uri(audio.toString()));
       }
-      final platform = player.platform;
       if (mounted &&
           position != null &&
           platform is NativePlayer &&
