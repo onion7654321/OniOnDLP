@@ -7,14 +7,14 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     env, fs,
     io::{self, BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver, RecvTimeoutError},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 const PROGRESS: &str = "__ONIONDLP_PROGRESS__";
@@ -390,50 +390,113 @@ fn audio_encoder(kind: &str) -> Option<&'static str> {
     }
 }
 
-fn encoder_line(line: &str, expected: &str) -> bool {
+fn encoder_name(line: &str) -> Option<&str> {
     let mut fields = line.split_whitespace();
-    fields
-        .next()
-        .is_some_and(|flags| flags.len() == 6 && flags.starts_with('A'))
-        && fields.next() == Some(expected)
+    let flags = fields.next()?;
+    if flags.len() != 6 || !flags.starts_with('A') {
+        return None;
+    }
+    fields.next()
 }
 
-fn check_audio_encoder(ffmpeg: &Path, kind: &str) -> Result<()> {
+#[cfg(test)]
+fn encoder_line(line: &str, expected: &str) -> bool {
+    encoder_name(line) == Some(expected)
+}
+
+fn ffmpeg_fingerprint(ffmpeg: &Path) -> Option<String> {
+    let meta = fs::metadata(ffmpeg).ok()?;
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .unwrap_or_default()
+        .as_nanos();
+    Some(format!("{}:{}:{}", ffmpeg.display(), meta.len(), modified))
+}
+
+fn load_encoder_cache(path: &Path) -> BTreeMap<String, BTreeSet<String>> {
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn save_encoder_cache(path: &Path, cache: &BTreeMap<String, BTreeSet<String>>) {
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(bytes) = serde_json::to_vec(cache) {
+        let _ = fs::write(path, bytes);
+    }
+}
+
+fn check_audio_encoder_with_cache(
+    ffmpeg: &Path,
+    kind: &str,
+    cache_path: &Path,
+) -> Result<()> {
     let Some(encoder) = audio_encoder(kind) else {
         return Ok(());
     };
-    let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-hide_banner", "-encoders"]).stdin(Stdio::null());
-    configure_child(&mut cmd);
-    let (_sender, controls) = mpsc::channel();
-    let mut found = false;
-    let checked = run(
-        cmd,
-        &controls,
-        Some(Duration::from_secs(5)),
-        None,
-        |_, line| {
-            found |= encoder_line(&line, encoder);
-            None
-        },
-    );
-    if !matches!(checked, Ok((true, None))) {
+    let fingerprint = ffmpeg_fingerprint(ffmpeg);
+    let mut cache = load_encoder_cache(cache_path);
+    let encoders = if let Some(ref key) = fingerprint
+        && let Some(cached) = cache.get(key)
+    {
+        cached.clone()
+    } else {
+        let mut cmd = Command::new(ffmpeg);
+        cmd.args(["-hide_banner", "-encoders"]).stdin(Stdio::null());
+        configure_child(&mut cmd);
+        let (_sender, controls) = mpsc::channel();
+        let mut found = BTreeSet::new();
+        let checked = run(
+            cmd,
+            &controls,
+            Some(Duration::from_secs(5)),
+            None,
+            |_, line| {
+                if let Some(name) = encoder_name(&line) {
+                    found.insert(name.to_owned());
+                }
+                None
+            },
+        );
+        if !matches!(checked, Ok((true, None))) {
+            return Err(format!(
+                "Could not check FFmpeg encoders at {}. Install a full FFmpeg build or select a working FFmpeg folder in Settings.",
+                ffmpeg.display()
+            )
+            .into());
+        }
+        if let Some(key) = fingerprint {
+            cache.insert(key, found.clone());
+            save_encoder_cache(cache_path, &cache);
+        }
+        found
+    };
+    if !encoders.contains(encoder) {
+        let hint = if cfg!(target_os = "macos") {
+            "Run brew install ffmpeg-full, then restart OniOnDLP or select its bin folder in Settings."
+        } else {
+            "Install a full FFmpeg build or select a different FFmpeg folder in Settings."
+        };
         return Err(format!(
-            "Could not check FFmpeg encoders at {}. Install ffmpeg-full with Homebrew or select a working FFmpeg folder in Settings.",
-            ffmpeg.display()
-        )
-        .into());
-    }
-    if !found {
-        return Err(format!(
-            "FFmpeg at {} is missing the {} encoder ({}). Run brew install ffmpeg-full, then restart OniOnDLP or select its bin folder in Settings.",
+            "FFmpeg at {} is missing the {} encoder ({}). {}",
             ffmpeg.display(),
             kind.to_uppercase(),
-            encoder
+            encoder,
+            hint
         )
         .into());
     }
     Ok(())
+}
+
+fn check_audio_encoder(ffmpeg: &Path, kind: &str) -> Result<()> {
+    let cache_path = storage::app_dir().join("ffmpeg-encoders.json");
+    check_audio_encoder_with_cache(ffmpeg, kind, &cache_path)
 }
 
 fn source_url(raw: &str) -> Result<crate::links::Link> {
@@ -761,10 +824,7 @@ pub fn download(
     if !is_executable(&ffdir.join(executable("ffprobe"))) {
         return Err("Place FFprobe next to FFmpeg in the tools folder.".into());
     }
-    // The old macOS package can run but cannot encode MP3, Opus or Vorbis.
-    if cfg!(target_os = "macos") {
-        check_audio_encoder(&ffmpeg, &job.kind)?;
-    }
+    check_audio_encoder(&ffmpeg, &job.kind)?;
     if job.folder.trim().is_empty() {
         return Err("Choose a download folder.".into());
     }
@@ -1028,6 +1088,26 @@ mod ffmpeg_tests {
         assert!(!encoder_line(" V..... libopus Not audio", "libopus"));
         assert!(!encoder_line(" A..... libvorbis_extra", "libvorbis"));
         assert!(!encoder_line(" Unknown encoder libvorbis", "libvorbis"));
+    }
+
+    #[test]
+    fn encoder_cache_reuses_detected_encoders_for_matching_binary() -> Result<()> {
+        let root = env::temp_dir().join(format!("oniondlp-enc-cache-{}", std::process::id()));
+        fs::create_dir_all(&root)?;
+        let result = (|| -> Result<()> {
+            let fake_bin = root.join("ffmpeg");
+            fs::write(&fake_bin, b"not-executed")?;
+            let cache_path = root.join("ffmpeg-encoders.json");
+            let key = ffmpeg_fingerprint(&fake_bin).ok_or("Missing fingerprint")?;
+            let mut cache = BTreeMap::new();
+            cache.insert(key, BTreeSet::from(["libmp3lame".to_owned()]));
+            save_encoder_cache(&cache_path, &cache);
+            assert!(check_audio_encoder_with_cache(&fake_bin, "mp3", &cache_path).is_ok());
+            assert!(check_audio_encoder_with_cache(&fake_bin, "opus", &cache_path).is_err());
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(root);
+        result
     }
 
     #[cfg(unix)]
