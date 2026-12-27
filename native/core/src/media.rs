@@ -667,18 +667,19 @@ fn readable_error(log: &VecDeque<String>, fallback: &str) -> String {
 }
 
 pub fn safe_name(name: &str) -> Result<String> {
-    let value = name
-        .trim()
-        .chars()
-        .map(|ch| {
-            if ch.is_control() || "<>:\"/\\|?*".contains(ch) {
-                '_'
-            } else {
-                ch
-            }
-        })
-        .take(150)
-        .collect::<String>();
+    const MAX_NAME_BYTES: usize = 150;
+    let mut value = String::new();
+    for ch in name.trim().chars() {
+        let ch = if ch.is_control() || "<>:\"/\\|?*".contains(ch) {
+            '_'
+        } else {
+            ch
+        };
+        if value.len() + ch.len_utf8() > MAX_NAME_BYTES {
+            break;
+        }
+        value.push(ch);
+    }
     let value = value.trim_end_matches([' ', '.']);
     if value.is_empty() {
         return Err("Enter a valid filename.".into());
@@ -1028,6 +1029,26 @@ mod ffmpeg_tests {
         assert!(!encoder_line(" V..... libopus Not audio", "libopus"));
         assert!(!encoder_line(" A..... libvorbis_extra", "libvorbis"));
         assert!(!encoder_line(" Unknown encoder libvorbis", "libvorbis"));
+    }
+
+    #[test]
+    fn safe_name_truncates_by_utf8_bytes_not_characters() -> Result<()> {
+        let cjk = safe_name(&"あ".repeat(120))?;
+        assert!(cjk.len() <= 150);
+        assert_eq!(cjk.chars().count(), 50);
+
+        let emoji = safe_name(&"🎵".repeat(80))?;
+        assert!(emoji.len() <= 150);
+        assert_eq!(emoji.chars().count(), 37);
+
+        let mixed = safe_name("  bad:name?.mp4  ")?;
+        assert_eq!(mixed, "bad_name_.mp4");
+
+        let reserved = safe_name("CON.txt")?;
+        assert_eq!(reserved, "_CON.txt");
+
+        assert!(safe_name("...").is_err());
+        Ok(())
     }
 
     #[cfg(unix)]
