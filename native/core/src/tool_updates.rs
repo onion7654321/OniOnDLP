@@ -91,7 +91,7 @@ pub fn managed_tool(name: &str, settings: &serde_json::Value) -> Option<PathBuf>
 }
 
 fn write_active(root: &Path, state: &ActiveTools) -> Result<()> {
-    let temporary = root.join(format!("active.{}.tmp", std::process::id()));
+    let temporary = storage::unique_temp_path(root, "active");
     let result = (|| -> Result<()> {
         let mut output = OpenOptions::new()
             .write(true)

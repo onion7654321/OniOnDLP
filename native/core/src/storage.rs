@@ -3,8 +3,20 @@ use serde_json::{Value, json};
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
-    time::Duration,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+pub fn unique_temp_path(dir: &Path, prefix: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    dir.join(format!("{prefix}.{}.{nanos}.{seq}.tmp", std::process::id()))
+}
 
 pub type Error = Box<dyn std::error::Error>;
 pub type Result<T> = std::result::Result<T, Error>;
@@ -97,7 +109,7 @@ pub fn save_settings(patch: &Value) -> Result<Value> {
     }
     let dir = app_dir();
     fs::create_dir_all(&dir)?;
-    let temporary = dir.join(format!("settings.native.{}.tmp", std::process::id()));
+    let temporary = unique_temp_path(&dir, "settings.native");
     let result = (|| -> Result<()> {
         use std::io::Write;
         let mut file = fs::OpenOptions::new()
@@ -174,7 +186,10 @@ fn connection() -> Result<Connection> {
 }
 
 fn migrate_history(legacy: &Connection, target: &Path) -> Result<()> {
-    let temporary = target.with_extension(format!("native.{}.tmp", std::process::id()));
+    let temporary = unique_temp_path(
+        target.parent().unwrap_or_else(|| Path::new(".")),
+        "history.native",
+    );
     let result = (|| -> Result<()> {
         legacy.execute("VACUUM INTO ?1", [temporary.to_string_lossy().as_ref()])?;
         match fs::hard_link(&temporary, target) {
@@ -256,4 +271,19 @@ pub fn remove_history(id: Option<&str>) -> Result<()> {
         db.execute("DELETE FROM downloads", [])?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unique_temp_path_never_collides_across_calls() {
+        let dir = Path::new("/tmp");
+        let a = unique_temp_path(dir, "settings.native");
+        let b = unique_temp_path(dir, "settings.native");
+        assert_ne!(a, b);
+        assert!(a.to_string_lossy().ends_with(".tmp"));
+        assert!(b.to_string_lossy().ends_with(".tmp"));
+    }
 }
