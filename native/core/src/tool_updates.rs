@@ -72,8 +72,11 @@ fn filename(name: &str) -> String {
 }
 
 pub fn managed_tool(name: &str, settings: &serde_json::Value) -> Option<PathBuf> {
-    let root = root();
     let group = group(name);
+    if cfg!(target_os = "macos") && group == "ffmpeg" {
+        return None;
+    }
+    let root = root();
     let state = active(&root).ok()?;
     let installed = state.get(group)?;
     let (tool, _) = tools_for(&installed.id)?;
@@ -194,6 +197,15 @@ fn activate_at(root: &Path, ids: &[String], settings: &serde_json::Value) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn managed_tool_skips_legacy_macos_ffmpeg() {
+        let settings = serde_json::json!({"tools_dir": "", "ffmpeg_dir": ""});
+        if cfg!(target_os = "macos") {
+            assert_eq!(managed_tool("ffmpeg", &settings), None);
+            assert_eq!(managed_tool("ffprobe", &settings), None);
+        }
+    }
 
     #[test]
     fn activation_keeps_the_existing_tools_if_any_binary_is_corrupt() -> Result<()> {
