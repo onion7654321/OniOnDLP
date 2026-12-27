@@ -501,16 +501,12 @@ extension _Preferences on _OniOnDlpState {
               children: [
                 _settingHint('App update feed (HTTPS)'),
                 const SizedBox(height: 8),
-                TextFormField(
+                _SettingsTextField(
                   key: ValueKey(settings['app_update_manifest']),
                   initialValue:
                       settings['app_update_manifest'] as String? ?? '',
-                  style: const TextStyle(fontSize: 14),
-                  decoration: const InputDecoration(
-                    hintText: 'Default: GitHub Releases',
-                    contentPadding: EdgeInsets.all(15),
-                  ),
-                  onFieldSubmitted: (text) async {
+                  hintText: 'Default: GitHub Releases',
+                  onSubmit: (text) async {
                     final value = text.trim();
                     final uri = Uri.tryParse(value);
                     if (value.isNotEmpty &&
@@ -577,9 +573,9 @@ extension _Preferences on _OniOnDlpState {
       _ => null,
     };
     final detected = (_tools?[tool] as Map?)?['path'] as String?;
-    final value = saved.isNotEmpty || detected == null
-        ? saved
-        : p.dirname(detected);
+    final detectedDir = detected == null ? null : p.dirname(detected);
+    final value = saved;
+    final browseInitial = value.isNotEmpty ? value : detectedDir;
     Future<void> save(String value) async {
       await _save({key: value.trim()});
       if (refresh && mounted) await _checkForUpdates();
@@ -592,19 +588,17 @@ extension _Preferences on _OniOnDlpState {
         Row(
           children: [
             Expanded(
-              child: TextFormField(
+              child: _SettingsTextField(
                 key: ValueKey('$key:$value'),
                 initialValue: value,
-                style: const TextStyle(fontSize: 14),
-                decoration: InputDecoration(
-                  hintText: chooseFile
-                      ? label
-                      : tool != null
-                      ? 'Auto-detect'
-                      : null,
-                  contentPadding: const EdgeInsets.all(15),
-                ),
-                onFieldSubmitted: save,
+                hintText: chooseFile
+                    ? label
+                    : tool != null
+                    ? (detectedDir == null
+                          ? 'Auto-detect'
+                          : 'Auto-detect ($detectedDir)')
+                    : null,
+                onSubmit: save,
               ),
             ),
             const SizedBox(width: 12),
@@ -629,9 +623,7 @@ extension _Preferences on _OniOnDlpState {
                             ),
                           ],
                         ))?.path
-                      : await getDirectoryPath(
-                          initialDirectory: value.isEmpty ? null : value,
-                        );
+                      : await getDirectoryPath(initialDirectory: browseInitial);
                   if (path != null && mounted) await save(path);
                 } catch (error) {
                   if (mounted) _queue.report(error.toString(), error: true);
@@ -665,16 +657,13 @@ extension _Preferences on _OniOnDlpState {
         children: [
           _settingHint(label),
           const SizedBox(height: 8),
-          TextFormField(
+          _SettingsTextField(
+            key: ValueKey('$key:$value'),
             initialValue: value.toString(),
             keyboardType: TextInputType.number,
-            style: const TextStyle(fontSize: 14),
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            decoration: const InputDecoration(
-              contentPadding: EdgeInsets.all(15),
-            ),
-            onFieldSubmitted: (text) {
-              final number = int.tryParse(text);
+            onSubmit: (text) {
+              final number = int.tryParse(text.trim());
               if (number != null &&
                   number >= min &&
                   (max == null || number <= max)) {
@@ -688,4 +677,68 @@ extension _Preferences on _OniOnDlpState {
       ),
     );
   }
+}
+
+class _SettingsTextField extends StatefulWidget {
+  const _SettingsTextField({
+    required this.initialValue,
+    required this.onSubmit,
+    this.hintText,
+    this.keyboardType,
+    this.inputFormatters,
+    super.key,
+  });
+
+  final String initialValue;
+  final ValueChanged<String> onSubmit;
+  final String? hintText;
+  final TextInputType? keyboardType;
+  final List<TextInputFormatter>? inputFormatters;
+
+  @override
+  State<_SettingsTextField> createState() => _SettingsTextFieldState();
+}
+
+class _SettingsTextFieldState extends State<_SettingsTextField> {
+  late final _controller = TextEditingController(text: widget.initialValue);
+  final _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_onFocusChange);
+  }
+
+  void _onFocusChange() {
+    if (!_focus.hasFocus) _submit();
+  }
+
+  void _submit() {
+    final text = _controller.text.trim();
+    if (text != widget.initialValue.trim()) {
+      widget.onSubmit(text);
+    }
+  }
+
+  @override
+  void dispose() {
+    _focus.removeListener(_onFocusChange);
+    _focus.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    controller: _controller,
+    focusNode: _focus,
+    keyboardType: widget.keyboardType,
+    inputFormatters: widget.inputFormatters,
+    style: const TextStyle(fontSize: 14),
+    decoration: InputDecoration(
+      hintText: widget.hintText,
+      contentPadding: const EdgeInsets.all(15),
+    ),
+    onSubmitted: (_) => _submit(),
+  );
 }
