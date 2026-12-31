@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:oniondlp/queue.dart';
 
@@ -36,5 +38,19 @@ void main() {
     expect(id('https://www.youtube.com/shorts/abcdefghijk'), 'abcdefghijk');
     expect(id('https://www.youtube.com/playlist?list=abcdefghijk'), isNull);
     expect(id('https://www.youtube.com/watch?v=bad'), isNull);
+  });
+
+  test('normalizeFilename aligns duplicate detection with Rust safe_name', () {
+    expect(normalizeFilename('clip.mp4', 'mp4'), 'clip');
+    expect(normalizeFilename('clip', 'mp4'), 'clip');
+    expect(normalizeFilename('a:b?', 'mp4'), 'a_b_');
+    expect(normalizeFilename('a_b_', 'mp4'), 'a_b_');
+    expect(normalizeFilename('CON.mp4', 'mp4'), '_con');
+    expect(normalizeFilename('  ...  ', 'mp4'), '');
+    expect(normalizeFilename('a\u0085b', 'mp4'), 'a_b');
+    expect(normalizeFilename('あ' * 120, 'mp4'), 'あ' * 50);
+    expect(normalizeFilename('🎵' * 80, 'mp4'), '🎵' * 37);
+    expect(utf8.encode(normalizeFilename('CON.${'あ' * 80}', 'mp4')).length,
+        lessThanOrEqualTo(150));
   });
 }

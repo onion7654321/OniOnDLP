@@ -1,3 +1,14 @@
+# OniOnDLP 0.2.0-dev.12
+
+- Ignore the legacy managed FFmpeg package on macOS; check and cache supported audio encoders on every desktop platform.
+- Keep downloaded files accessible if replacement fails; use unique temporary files for settings and tool state.
+- Limit filenames by UTF-8 bytes and match queue collision checks to the Rust core.
+- Save settings when leaving fields, keep detected tool paths as hints, and ignore stale update results.
+- Forward safe HTTP headers for separate preview audio, synchronize cut fields, preserve link editor selection, and clear disabled previews.
+- Run Rust formatting, Clippy, tests and Flutter checks in desktop CI.
+
+Thanks to [SadeeshaJayaweera](https://github.com/SadeeshaJayaweera) for reporting issues #3–#13 and contributing PRs #14–#24.
+
 # OniOnDLP 0.2.0-dev.11
 
 - Prefer Homebrew FFmpeg on macOS, including the full codec build.

@@ -9,18 +9,46 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import 'queue.dart' show timestamp;
 
+// Only the public media headers are allowed. Never forward cookies or auth.
+Map<String, String> previewHeaders(Object? data) {
+  if (data is! Map) return {};
+  const allowed = {'user-agent', 'referer', 'origin', 'accept', 'accept-language'};
+  final result = <String, String>{};
+  for (final entry in data.entries) {
+    final key = entry.key;
+    final value = entry.value;
+    if (key is! String || value is! String) continue;
+    final lower = key.toLowerCase();
+    if (allowed.contains(lower) &&
+        !RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(value)) {
+      result[lower] = value;
+    }
+  }
+  return result;
+}
+
+// libmpv string-list properties use backslash-escaped commas.
+String mpvHeaderFields(Map<String, String> headers) => previewHeaders(headers)
+    .entries
+    .map((entry) => '${entry.key}: ${entry.value}'
+        .replaceAll(r'\', r'\\')
+        .replaceAll(',', r'\,'))
+    .join(',');
+
 class PreviewSource {
   const PreviewSource(
     this.uri, {
     this.height,
     this.audio,
     this.headers = const {},
+    this.audioHeaders,
   });
 
   final Uri uri;
   final int? height;
   final Uri? audio;
   final Map<String, String> headers;
+  final Map<String, String>? audioHeaders;
 
   String get label => height == null ? 'Source' : '${height}p';
 
@@ -33,7 +61,10 @@ class PreviewSource {
       uri,
       height: height is int && height > 0 ? height : null,
       audio: _webUri(data['audio_url']),
-      headers: Map<String, String>.from(data['headers'] as Map? ?? const {}),
+      headers: previewHeaders(data['headers']),
+      audioHeaders: data['audio_headers'] is Map
+          ? previewHeaders(data['audio_headers'])
+          : null,
     );
   }
 
@@ -41,7 +72,8 @@ class PreviewSource {
     final uri = value is String ? Uri.tryParse(value) : null;
     return uri != null &&
             ['http', 'https'].contains(uri.scheme) &&
-            uri.hasAuthority
+            uri.hasAuthority &&
+            uri.userInfo.isEmpty
         ? uri
         : null;
   }
@@ -180,10 +212,28 @@ class _PreviewDialogState extends State<PreviewDialog> {
       }
       if (!mounted) return;
       final audio = source.audio;
-      if (audio != null) {
-        await player.setAudioTrack(AudioTrack.uri(audio.toString()));
-      }
       final platform = player.platform;
+      if (audio != null) {
+        if (platform is NativePlayer) {
+          // The audio-add command does not use Media.httpHeaders.
+          await platform.setProperty(
+            'http-header-fields',
+            mpvHeaderFields(source.audioHeaders ?? source.headers),
+          );
+        }
+        if (!mounted) return;
+        try {
+          await player.setAudioTrack(AudioTrack.uri(audio.toString()));
+        } finally {
+          // Restore the video request headers after the audio demuxer opens.
+          if (mounted && platform is NativePlayer) {
+            await platform.setProperty(
+              'http-header-fields',
+              mpvHeaderFields(source.headers),
+            );
+          }
+        }
+      }
       if (mounted &&
           position != null &&
           platform is NativePlayer &&
@@ -270,7 +320,7 @@ class _PreviewDialogState extends State<PreviewDialog> {
                   child: Stack(
                     alignment: Alignment.center,
                     children: [
-                      if (_video != null)
+                      if (_video != null && _error == null)
                         Video(controller: _video!, controls: NoVideoControls),
                       if (_loading)
                         const CircularProgressIndicator(color: Colors.white),
@@ -284,7 +334,7 @@ class _PreviewDialogState extends State<PreviewDialog> {
                 padding: const EdgeInsets.only(top: 12),
                 child: Text(message),
               ),
-            if (player != null) ...[
+            if (player != null && _error == null) ...[
               _controls(player),
               _playbackOptions(player),
             ],
