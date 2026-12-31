@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -42,6 +43,57 @@ int? readTime(String value) {
     throw const FormatException('Minutes and seconds must be less than 60.');
   }
   return values.fold<int>(0, (total, part) => total * 60 + part);
+}
+
+// Keep this in sync with Rust's safe_name (including its UTF-8 byte limit).
+String normalizeFilename(String raw, String format) {
+  String sanitize(String input) {
+    final buffer = StringBuffer();
+    var bytes = 0;
+    // Rust trims Unicode White_Space, not the byte order mark.
+    final trimmed = input.replaceAll(
+      RegExp(r'^[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$'),
+      '',
+    );
+    for (final rune in trimmed.runes) {
+      final char = rune < 0x20 ||
+              (rune >= 0x7f && rune <= 0x9f) ||
+              '<>:"/\\|?*'.runes.contains(rune)
+          ? '_'
+          : String.fromCharCode(rune);
+      final charBytes = utf8.encode(char).length;
+      if (bytes + charBytes > 150) break;
+      buffer.write(char);
+      bytes += charBytes;
+    }
+    var value = buffer.toString().replaceFirst(RegExp(r'[ .]+$'), '');
+    if (value.isEmpty) return '';
+    final first = value.split('.').first.toUpperCase();
+    final reserved = const {'CON', 'PRN', 'AUX', 'NUL'}.contains(first) ||
+        RegExp(r'^(COM|LPT)[1-9]$').hasMatch(first);
+    if (reserved) {
+      final shortened = StringBuffer('_');
+      var length = 1;
+      for (final rune in value.runes) {
+        final char = String.fromCharCode(rune);
+        final charBytes = utf8.encode(char).length;
+        if (length + charBytes > 150) break;
+        shortened.write(char);
+        length += charBytes;
+      }
+      value = shortened.toString().replaceFirst(RegExp(r'[ .]+$'), '');
+    }
+    return value;
+  }
+
+  final name = sanitize(raw);
+  if (name.isEmpty) return '';
+  final extension = '.${format.toLowerCase()}';
+  final base = name.toLowerCase().endsWith(extension)
+      ? sanitize(name.substring(0, name.length - extension.length))
+      : name;
+  // Use a conservative case-insensitive key, even on case-sensitive volumes.
+  return base.toLowerCase();
 }
 
 String _id() => List.generate(
@@ -336,9 +388,11 @@ class DownloadQueue extends ChangeNotifier {
 
   String _pathKey(MediaItem item) {
     final job = item.job!;
-    return item.filename.isEmpty || item.mode == 'playlist'
-        ? '${job['folder']}|${item.mode}|${item.url}'
-        : '${job['folder']}|${item.filename.toLowerCase()}|${item.format}';
+    final format = job['kind'] as String;
+    final name = normalizeFilename(job['filename'] as String, format);
+    return name.isEmpty || job['mode'] == 'playlist'
+        ? '${job['folder']}|${job['mode']}|${job['url']}'
+        : '${job['folder']}|$name|$format';
   }
 
   Future<void> _download(MediaItem item) async {

@@ -11,6 +11,7 @@ import 'package:pub_semver/pub_semver.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'core.dart';
+import 'input_fields.dart';
 import 'preview.dart';
 import 'queue.dart';
 import 'tool_download.dart';
@@ -62,7 +63,9 @@ class _OniOnDlpState extends State<OniOnDlp> {
   Future<void> _settingsWrite = Future.value();
   bool _hadWork = false;
   bool _checkingForUpdates = false;
+  bool _refreshUpdatesPending = false;
   bool _appCheckFailed = false;
+  String? _appCheckError;
   int _updateRevision = 0;
   Release? _appUpdate;
   Map<String, ToolRelease?> _toolUpdates = const {};
@@ -162,7 +165,16 @@ class _OniOnDlpState extends State<OniOnDlp> {
       if (!mounted) return;
       try {
         final value = await _core.request('save_settings', {'settings': patch});
-        if (mounted) _queue.setSettings(fields(value));
+        if (mounted) {
+          final updated = fields(value);
+          if (updated['video_preview'] != true && _preview != null) {
+            _previewFocus.unfocus();
+            _previewKey = null;
+            _preview = null;
+            _previewVisible = false;
+          }
+          _queue.setSettings(updated);
+        }
       } catch (error) {
         if (mounted) _queue.report(error.toString(), error: true);
       }
@@ -273,6 +285,9 @@ class _OniOnDlpState extends State<OniOnDlp> {
   void _removeDownload(MediaItem item) {
     unawaited(
       _queue.remove(item, () {
+        final previous = _links.selection;
+        final insertions = <int>[];
+        const deleted = ' (deleted)';
         final text = _links.text.replaceAllMapped(_LinkEditorController.url, (
           match,
         ) {
@@ -280,7 +295,8 @@ class _OniOnDlpState extends State<OniOnDlp> {
           if (_queue.linkUrls[raw.replaceAll('&amp;', '&')] != item.url) {
             return match[0]!;
           }
-          return '$raw (deleted)${match[0]!.substring(raw.length)}';
+          insertions.add(match.start + raw.length);
+          return '$raw$deleted${match[0]!.substring(raw.length)}';
         });
         if (_previewKey?.startsWith('${item.id}|') == true) {
           _previewKey = null;
@@ -288,9 +304,20 @@ class _OniOnDlpState extends State<OniOnDlp> {
           _previewVisible = false;
         }
         if (text == _links.text) return;
+        int shifted(int offset) {
+          final added = insertions.where((position) => position <= offset).length;
+          return (offset + added * deleted.length).clamp(0, text.length);
+        }
         _links.value = TextEditingValue(
           text: text,
-          selection: TextSelection.collapsed(offset: text.length),
+          selection: previous.isValid
+              ? TextSelection(
+                  baseOffset: shifted(previous.baseOffset),
+                  extentOffset: shifted(previous.extentOffset),
+                  affinity: previous.affinity,
+                  isDirectional: previous.isDirectional,
+                )
+              : TextSelection.collapsed(offset: text.length),
         );
         _linksChanged(text);
       }),
@@ -455,7 +482,7 @@ class _OniOnDlpState extends State<OniOnDlp> {
 
   void _selectTab(int index) {
     if (index == _tab) return;
-    _linkFocus.unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _tab = index);
     if (index == 1) unawaited(_loadHistory());
     if (index == 2 && _updateRevision == 0) {
@@ -494,8 +521,21 @@ class _OniOnDlpState extends State<OniOnDlp> {
     }
   }
 
-  Future<void> _checkForUpdates() async {
-    if (_checkingForUpdates || _applyingUpdates) return;
+  Future<void> _checkForUpdates({bool refresh = false}) async {
+    if (_checkingForUpdates || _applyingUpdates) {
+      if (refresh) {
+        _refreshUpdatesPending = true;
+        _updateRevision++;
+        _update(() {
+          _readyUpdates.clear();
+          _downloadingTool = null;
+          _appUpdate = null;
+          _appCheckFailed = false;
+          _appCheckError = null;
+        });
+      }
+      return;
+    }
     final revision = ++_updateRevision;
     _update(() => _checkingForUpdates = true);
 
@@ -521,7 +561,7 @@ class _OniOnDlpState extends State<OniOnDlp> {
           ..addAll(failures);
       });
       if (installed == null) return;
-      await _prepareToolUpdates(latest);
+      await _prepareToolUpdates(latest, revision);
     }
 
     Future<void> checkApp() async {
@@ -535,25 +575,41 @@ class _OniOnDlpState extends State<OniOnDlp> {
         _update(() {
           _appUpdate = available;
           _appCheckFailed = false;
+          _appCheckError = null;
         });
-      } catch (_) {
+      } catch (error) {
         if (mounted && revision == _updateRevision) {
-          _update(() => _appCheckFailed = true);
+          _update(() {
+            _appUpdate = null;
+            _appCheckFailed = true;
+            _appCheckError = error.toString();
+          });
         }
       }
     }
 
-    await Future.wait([checkTools(), checkApp()]);
-    if (mounted && revision == _updateRevision) {
-      _update(() => _checkingForUpdates = false);
+    try {
+      await Future.wait([checkTools(), checkApp()]);
+    } finally {
+      if (mounted) {
+        _update(() => _checkingForUpdates = false);
+        if (_refreshUpdatesPending) {
+          _refreshUpdatesPending = false;
+          unawaited(_checkForUpdates());
+        }
+      }
     }
   }
 
-  Future<void> _prepareToolUpdates(Map<String, ToolRelease?> latest) async {
+  Future<void> _prepareToolUpdates(
+    Map<String, ToolRelease?> latest,
+    int revision,
+  ) async {
     try {
       final root = await _core.request('tool_update_root') as String;
+      if (!mounted || revision != _updateRevision) return;
       final cached = await findReadyToolDownloads(root);
-      if (!mounted) return;
+      if (!mounted || revision != _updateRevision) return;
       _update(() {
         _readyUpdates.removeWhere(
           (tool, prepared) => !_needsToolPackage(tool, prepared.version),
@@ -567,6 +623,7 @@ class _OniOnDlpState extends State<OniOnDlp> {
         }
       });
       for (final entry in latest.entries) {
+        if (!mounted || revision != _updateRevision) return;
         final tool = entry.key;
         final release = entry.value;
         if (release == null ||
@@ -586,27 +643,31 @@ class _OniOnDlpState extends State<OniOnDlp> {
             tool,
             release,
             onProgress: (progress) {
-              if (mounted) _update(() => _downloadProgress = progress);
+              if (mounted && revision == _updateRevision) {
+                _update(() => _downloadProgress = progress);
+              }
             },
           );
-          if (!mounted) return;
+          if (!mounted || revision != _updateRevision) return;
           _update(() => _readyUpdates[tool] = prepared);
         } catch (error) {
-          if (!mounted) return;
+          if (!mounted || revision != _updateRevision) return;
           _update(() => _toolDownloadErrors[tool] = 'Download failed. $error');
         } finally {
-          if (mounted) _update(() => _downloadingTool = null);
+          if (mounted && revision == _updateRevision) {
+            _update(() => _downloadingTool = null);
+          }
         }
       }
     } catch (error) {
-      if (mounted) {
+      if (mounted && revision == _updateRevision) {
         _queue.report('Tool updates unavailable. $error', error: true);
       }
     }
   }
 
   Future<void> _applyToolUpdates() async {
-    if (_applyingUpdates || _readyUpdates.isEmpty) return;
+    if (_checkingForUpdates || _applyingUpdates || _readyUpdates.isEmpty) return;
     final pending = Map<String, PreparedTool>.of(_readyUpdates);
     _update(() => _applyingUpdates = true);
     try {
@@ -631,7 +692,13 @@ class _OniOnDlpState extends State<OniOnDlp> {
         _queue.report('Could not apply tool updates. $error', error: true);
       }
     } finally {
-      if (mounted) _update(() => _applyingUpdates = false);
+      if (mounted) {
+        _update(() => _applyingUpdates = false);
+        if (_refreshUpdatesPending) {
+          _refreshUpdatesPending = false;
+          unawaited(_checkForUpdates());
+        }
+      }
     }
   }
 

@@ -7,14 +7,14 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     env, fs,
     io::{self, BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver, RecvTimeoutError},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 const PROGRESS: &str = "__ONIONDLP_PROGRESS__";
@@ -390,50 +390,132 @@ fn audio_encoder(kind: &str) -> Option<&'static str> {
     }
 }
 
-fn encoder_line(line: &str, expected: &str) -> bool {
+fn encoder_name(line: &str) -> Option<&str> {
     let mut fields = line.split_whitespace();
-    fields
-        .next()
-        .is_some_and(|flags| flags.len() == 6 && flags.starts_with('A'))
-        && fields.next() == Some(expected)
+    let flags = fields.next()?;
+    if flags.len() != 6 || !flags.starts_with('A') {
+        return None;
+    }
+    fields.next()
 }
 
-fn check_audio_encoder(ffmpeg: &Path, kind: &str) -> Result<()> {
+#[cfg(test)]
+fn encoder_line(line: &str, expected: &str) -> bool {
+    encoder_name(line) == Some(expected)
+}
+
+fn ffmpeg_fingerprint(ffmpeg: &Path) -> Option<String> {
+    let path = ffmpeg.canonicalize().ok()?;
+    let meta = fs::metadata(&path).ok()?;
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some(format!("{}:{}:{}", path.display(), meta.len(), modified))
+}
+
+// The worker exits after each request; persist a small cache across downloads.
+fn load_encoder_cache(path: &Path) -> BTreeMap<String, BTreeSet<String>> {
+    fs::metadata(path)
+        .ok()
+        .filter(|meta| meta.len() <= 128 * 1024)
+        .and_then(|_| fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn save_encoder_cache(path: &Path, cache: &BTreeMap<String, BTreeSet<String>>) {
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    let temporary = storage::unique_temp_path(parent, "ffmpeg-encoders");
+    let result = (|| -> Result<()> {
+        use std::io::Write;
+
+        fs::create_dir_all(parent)?;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        serde_json::to_writer(&mut file, cache)?;
+        file.flush()?;
+        drop(file);
+        fs::rename(&temporary, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+}
+
+fn check_audio_encoder_with_cache(ffmpeg: &Path, kind: &str, cache_path: &Path) -> Result<()> {
     let Some(encoder) = audio_encoder(kind) else {
         return Ok(());
     };
-    let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-hide_banner", "-encoders"]).stdin(Stdio::null());
-    configure_child(&mut cmd);
-    let (_sender, controls) = mpsc::channel();
-    let mut found = false;
-    let checked = run(
-        cmd,
-        &controls,
-        Some(Duration::from_secs(5)),
-        None,
-        |_, line| {
-            found |= encoder_line(&line, encoder);
-            None
-        },
-    );
-    if !matches!(checked, Ok((true, None))) {
+    let fingerprint = ffmpeg_fingerprint(ffmpeg);
+    let mut cache = load_encoder_cache(cache_path);
+    let encoders = if let Some(ref key) = fingerprint
+        && let Some(cached) = cache.get(key)
+    {
+        cached.clone()
+    } else {
+        let mut cmd = Command::new(ffmpeg);
+        cmd.args(["-hide_banner", "-encoders"]).stdin(Stdio::null());
+        configure_child(&mut cmd);
+        let (_sender, controls) = mpsc::channel();
+        let mut found = BTreeSet::new();
+        let checked = run(
+            cmd,
+            &controls,
+            Some(Duration::from_secs(5)),
+            None,
+            |_, line| {
+                if let Some(name) = encoder_name(&line) {
+                    found.insert(name.to_owned());
+                }
+                None
+            },
+        );
+        if !matches!(checked, Ok((true, None))) {
+            return Err(format!(
+                "Could not check FFmpeg encoders at {}. Install a full FFmpeg build or select a working FFmpeg folder in Settings.",
+                ffmpeg.display()
+            )
+            .into());
+        }
+        if let Some(key) = fingerprint
+            && ffmpeg_fingerprint(ffmpeg).as_ref() == Some(&key)
+        {
+            // A different binary invalidates the previous cached encoder list.
+            cache.clear();
+            cache.insert(key, found.clone());
+            save_encoder_cache(cache_path, &cache);
+        }
+        found
+    };
+    if !encoders.contains(encoder) {
+        let hint = if cfg!(target_os = "macos") {
+            "Run brew install ffmpeg-full, then restart OniOnDLP or select its bin folder in Settings."
+        } else {
+            "Install a full FFmpeg build or select a different FFmpeg folder in Settings."
+        };
         return Err(format!(
-            "Could not check FFmpeg encoders at {}. Install ffmpeg-full with Homebrew or select a working FFmpeg folder in Settings.",
-            ffmpeg.display()
-        )
-        .into());
-    }
-    if !found {
-        return Err(format!(
-            "FFmpeg at {} is missing the {} encoder ({}). Run brew install ffmpeg-full, then restart OniOnDLP or select its bin folder in Settings.",
+            "FFmpeg at {} is missing the {} encoder ({}). {}",
             ffmpeg.display(),
             kind.to_uppercase(),
-            encoder
+            encoder,
+            hint
         )
         .into());
     }
     Ok(())
+}
+
+fn check_audio_encoder(ffmpeg: &Path, kind: &str) -> Result<()> {
+    let cache_path = storage::app_dir().join("ffmpeg-encoders.json");
+    check_audio_encoder_with_cache(ffmpeg, kind, &cache_path)
 }
 
 fn source_url(raw: &str) -> Result<crate::links::Link> {
@@ -541,9 +623,9 @@ fn codec_present(format: &Value, codec: &str) -> bool {
     format[codec].as_str().is_some_and(|codec| codec != "none")
 }
 
-fn preview_variant(info: &Value, video: &Value, audio: Option<&Value>) -> Option<Value> {
+fn preview_headers(entries: &[&Value]) -> serde_json::Map<String, Value> {
     let mut headers = serde_json::Map::new();
-    for entry in [&info["http_headers"], &video["http_headers"]] {
+    for entry in entries {
         if let Some(values) = entry.as_object() {
             for (name, value) in values {
                 let name = name.to_ascii_lowercase();
@@ -558,11 +640,19 @@ fn preview_variant(info: &Value, video: &Value, audio: Option<&Value>) -> Option
             }
         }
     }
+    headers
+}
+
+fn preview_variant(info: &Value, video: &Value, audio: Option<&Value>) -> Option<Value> {
+    let common = [&info["http_headers"], &video["http_headers"]];
     Some(json!({
         "url": preview_url(video)?,
         "audio_url": audio.and_then(preview_url),
         "height": video["height"].as_u64().filter(|height| *height > 0),
-        "headers": headers,
+        "headers": preview_headers(&common),
+        "audio_headers": audio.map(|audio| preview_headers(&[
+            common[0], common[1], &audio["http_headers"]
+        ])),
     }))
 }
 
@@ -667,18 +757,19 @@ fn readable_error(log: &VecDeque<String>, fallback: &str) -> String {
 }
 
 pub fn safe_name(name: &str) -> Result<String> {
-    let value = name
-        .trim()
-        .chars()
-        .map(|ch| {
-            if ch.is_control() || "<>:\"/\\|?*".contains(ch) {
-                '_'
-            } else {
-                ch
-            }
-        })
-        .take(150)
-        .collect::<String>();
+    const MAX_NAME_BYTES: usize = 150;
+    let mut value = String::new();
+    for ch in name.trim().chars() {
+        let ch = if ch.is_control() || "<>:\"/\\|?*".contains(ch) {
+            '_'
+        } else {
+            ch
+        };
+        if value.len() + ch.len_utf8() > MAX_NAME_BYTES {
+            break;
+        }
+        value.push(ch);
+    }
     let value = value.trim_end_matches([' ', '.']);
     if value.is_empty() {
         return Err("Enter a valid filename.".into());
@@ -695,7 +786,11 @@ pub fn safe_name(name: &str) -> Result<String> {
             })
         });
     Ok(if reserved {
-        format!("_{value}")
+        let mut end = value.len().min(MAX_NAME_BYTES - 1);
+        while !value.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("_{}", value[..end].trim_end_matches([' ', '.']))
     } else {
         value.to_owned()
     })
@@ -733,6 +828,32 @@ fn result(status: &str, message: &str, files: &[PathBuf], log: &VecDeque<String>
     json!({"status": status, "error": message, "files": files, "log": log})
 }
 
+fn replace_output(target: &Path, files: &mut [PathBuf], log: &VecDeque<String>) -> Value {
+    if files.len() != 1 {
+        return result(
+            "Failed",
+            "Expected one replacement output file. Downloaded files were kept in the staging folder.",
+            files,
+            log,
+        );
+    }
+    match fs::rename(&files[0], target) {
+        Ok(()) => {
+            files[0] = target.to_path_buf();
+            result("Completed", "", files, log)
+        }
+        Err(error) => result(
+            "Failed",
+            &format!(
+                "Could not replace existing file ({error}). Downloaded file was kept at {}.",
+                files[0].display()
+            ),
+            files,
+            log,
+        ),
+    }
+}
+
 pub fn download(
     job: &mut Job,
     settings: &Value,
@@ -761,10 +882,7 @@ pub fn download(
     if !is_executable(&ffdir.join(executable("ffprobe"))) {
         return Err("Place FFprobe next to FFmpeg in the tools folder.".into());
     }
-    // The old macOS package can run but cannot encode MP3, Opus or Vorbis.
-    if cfg!(target_os = "macos") {
-        check_audio_encoder(&ffmpeg, &job.kind)?;
-    }
+    check_audio_encoder(&ffmpeg, &job.kind)?;
     if job.folder.trim().is_empty() {
         return Err("Choose a download folder.".into());
     }
@@ -983,13 +1101,7 @@ pub fn download(
         }
         Ok((true, _)) => {
             if let Some(target) = named_target.filter(|_| job.replace) {
-                match fs::rename(&files[0], &target) {
-                    Ok(()) => {
-                        files = vec![target];
-                        result("Completed", "", &files, &log)
-                    }
-                    Err(error) => result("Failed", &error.to_string(), &files, &log),
-                }
+                replace_output(&target, &mut files, &log)
             } else {
                 result("Completed", "", &files, &log)
             }
@@ -1028,6 +1140,76 @@ mod ffmpeg_tests {
         assert!(!encoder_line(" V..... libopus Not audio", "libopus"));
         assert!(!encoder_line(" A..... libvorbis_extra", "libvorbis"));
         assert!(!encoder_line(" Unknown encoder libvorbis", "libvorbis"));
+    }
+
+    #[test]
+    fn safe_name_truncates_by_utf8_bytes_not_characters() -> Result<()> {
+        let cjk = safe_name(&"あ".repeat(120))?;
+        assert!(cjk.len() <= 150);
+        assert_eq!(cjk.chars().count(), 50);
+
+        let emoji = safe_name(&"🎵".repeat(80))?;
+        assert!(emoji.len() <= 150);
+        assert_eq!(emoji.chars().count(), 37);
+
+        let mixed = safe_name("  bad:name?.mp4  ")?;
+        assert_eq!(mixed, "bad_name_.mp4");
+
+        let reserved = safe_name("CON.txt")?;
+        assert_eq!(reserved, "_CON.txt");
+        assert_eq!(safe_name("a\u{0085}b")?, "a_b");
+        let long_reserved = safe_name(&format!("CON.{}", "あ".repeat(80)))?;
+        assert!(long_reserved.len() <= 150);
+        assert!(long_reserved.starts_with("_CON."));
+
+        assert!(safe_name("...").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn encoder_cache_reuses_only_the_matching_binary() -> Result<()> {
+        let root = storage::unique_temp_path(&env::temp_dir(), "oniondlp-enc-cache");
+        fs::create_dir_all(&root)?;
+        let result = (|| -> Result<()> {
+            let fake_bin = root.join("ffmpeg");
+            fs::write(&fake_bin, b"not-executed")?;
+            let cache_path = root.join("ffmpeg-encoders.json");
+            let key = ffmpeg_fingerprint(&fake_bin).ok_or("Missing fingerprint")?;
+            let cache = BTreeMap::from([(key, BTreeSet::from(["libmp3lame".to_owned()]))]);
+            save_encoder_cache(&cache_path, &cache);
+            assert!(check_audio_encoder_with_cache(&fake_bin, "mp3", &cache_path).is_ok());
+            assert!(check_audio_encoder_with_cache(&fake_bin, "opus", &cache_path).is_err());
+            fs::write(&fake_bin, b"changed-binary")?;
+            assert!(check_audio_encoder_with_cache(&fake_bin, "mp3", &cache_path).is_err());
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(root);
+        result
+    }
+
+    #[test]
+    fn failed_replacement_keeps_staged_files_recoverable() -> Result<()> {
+        let root = storage::unique_temp_path(&env::temp_dir(), "oniondlp-replace-test");
+        fs::create_dir_all(&root)?;
+        let result = (|| -> Result<()> {
+            let target = root.join("target.mp3");
+            fs::create_dir(&target)?;
+            let staged = root.join("staged.mp3");
+            fs::write(&staged, b"downloaded")?;
+            let mut files = vec![staged.clone()];
+            let outcome = replace_output(&target, &mut files, &VecDeque::new());
+            assert_eq!(outcome["status"], "Failed");
+            assert!(outcome["error"].as_str().unwrap().contains("staged.mp3"));
+            assert!(staged.is_file());
+            assert_eq!(files.as_slice(), std::slice::from_ref(&staged));
+            files.push(root.join("extra.mp3"));
+            let outcome = replace_output(&target, &mut files, &VecDeque::new());
+            assert_eq!(outcome["status"], "Failed");
+            assert_eq!(files.len(), 2);
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(root);
+        result
     }
 
     #[cfg(unix)]
@@ -1077,7 +1259,8 @@ mod preview_tests {
         let source = preview_source(&json!({
             "formats": [
                 {"url":"https://example.org/video","vcodec":"avc1","acodec":"none","height":720},
-                {"url":"https://example.org/audio","vcodec":"none","acodec":"opus"},
+                {"url":"https://example.org/audio","vcodec":"none","acodec":"opus",
+                 "http_headers":{"Origin":"https://example.org","Cookie":"private"}},
                 {"url":"file:///local","vcodec":"avc1","acodec":"aac","height":720}
             ],
             "http_headers": {"User-Agent":"test player","Cookie":"session=test"}
@@ -1086,6 +1269,10 @@ mod preview_tests {
         assert_eq!(source["url"], "https://example.org/video");
         assert_eq!(source["audio_url"], "https://example.org/audio");
         assert_eq!(source["headers"], json!({"user-agent":"test player"}));
+        assert_eq!(
+            source["audio_headers"],
+            json!({"user-agent":"test player","origin":"https://example.org"})
+        );
     }
 
     #[test]

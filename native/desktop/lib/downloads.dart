@@ -495,6 +495,7 @@ extension _Downloads on _OniOnDlpState {
               children: [
                 _label('CUT'),
                 _cutField(
+                  ValueKey('${item.id}-start'),
                   item.start,
                   'Start · 00:00:00',
                   item.editable,
@@ -502,6 +503,7 @@ extension _Downloads on _OniOnDlpState {
                 ),
                 Text('to', style: TextStyle(color: _muted, fontSize: 12)),
                 _cutField(
+                  ValueKey('${item.id}-end'),
                   item.end,
                   'End · Full',
                   item.editable,
@@ -576,17 +578,19 @@ extension _Downloads on _OniOnDlpState {
   }
 
   Widget _cutField(
+    Key key,
     String value,
     String hint,
     bool enabled,
     ValueChanged<String> change,
   ) => SizedBox(
     width: 155,
-    child: TextFormField(
-      initialValue: value,
+    child: CutTextField(
+      key: key,
+      value: value,
       enabled: enabled,
       onChanged: change,
-      decoration: InputDecoration(hintText: hint),
+      hintText: hint,
     ),
   );
 

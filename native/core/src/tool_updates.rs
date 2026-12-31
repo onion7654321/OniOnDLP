@@ -72,9 +72,20 @@ fn filename(name: &str) -> String {
 }
 
 pub fn managed_tool(name: &str, settings: &serde_json::Value) -> Option<PathBuf> {
-    let root = root();
+    managed_tool_at(&root(), name, settings, cfg!(target_os = "macos"))
+}
+
+fn managed_tool_at(
+    root: &Path,
+    name: &str,
+    settings: &serde_json::Value,
+    macos: bool,
+) -> Option<PathBuf> {
     let group = group(name);
-    let state = active(&root).ok()?;
+    if macos && group == "ffmpeg" {
+        return None;
+    }
+    let state = active(root).ok()?;
     let installed = state.get(group)?;
     let (tool, _) = tools_for(&installed.id)?;
     if tool != group
@@ -91,7 +102,7 @@ pub fn managed_tool(name: &str, settings: &serde_json::Value) -> Option<PathBuf>
 }
 
 fn write_active(root: &Path, state: &ActiveTools) -> Result<()> {
-    let temporary = root.join(format!("active.{}.tmp", std::process::id()));
+    let temporary = storage::unique_temp_path(root, "active");
     let result = (|| -> Result<()> {
         let mut output = OpenOptions::new()
             .write(true)
@@ -116,7 +127,9 @@ pub fn activate(ids: &[String], settings: &serde_json::Value) -> Result<Vec<Stri
             .iter()
             .any(|id| tools_for(id).is_some_and(|(tool, _)| tool == "ffmpeg"))
     {
-        return Err("Install ffmpeg-full through Homebrew instead of the old macOS package.".into());
+        return Err(
+            "Install ffmpeg-full through Homebrew instead of the old macOS package.".into(),
+        );
     }
     activate_at(&root(), ids, settings)
 }
@@ -194,6 +207,36 @@ fn activate_at(root: &Path, ids: &[String], settings: &serde_json::Value) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn managed_tool_skips_legacy_macos_ffmpeg() -> Result<()> {
+        let root = storage::unique_temp_path(&std::env::temp_dir(), "oniondlp-legacy-ffmpeg");
+        fs::create_dir_all(&root)?;
+        let result = (|| -> Result<()> {
+            let id = format!("ffmpeg-{}", "1".repeat(64));
+            let state = BTreeMap::from([(
+                "ffmpeg".to_owned(),
+                ActiveTool {
+                    id: id.clone(),
+                    version: [9, 1, 0],
+                    tools_dir: String::new(),
+                    override_dir: String::new(),
+                },
+            )]);
+            write_active(&root, &state)?;
+            let settings = serde_json::json!({"tools_dir": "", "ffmpeg_dir": ""});
+            for name in ["ffmpeg", "ffprobe"] {
+                assert_eq!(managed_tool_at(&root, name, &settings, true), None);
+                assert_eq!(
+                    managed_tool_at(&root, name, &settings, false),
+                    Some(root.join("packages").join(&id).join(filename(name)))
+                );
+            }
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(root);
+        result
+    }
 
     #[test]
     fn activation_keeps_the_existing_tools_if_any_binary_is_corrupt() -> Result<()> {
